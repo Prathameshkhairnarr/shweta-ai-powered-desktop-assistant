@@ -79,6 +79,36 @@ UI_HEIGHT: int = 380
 UI_BG_COLOR: str = "#0D1117"
 ORB_SIZE: int = 120
 
+# --- UI Mode (persistent) ---
+# "interactive" = 3D VRM avatar (home/personal, playful reactions)
+# "serious"     = professional orb + subtitles (office/company, no avatar)
+import json as _json
+_UI_MODE_FILE: Path = PROJECT_ROOT / "ui_mode.json"
+VALID_UI_MODES = ("interactive", "serious")
+
+def get_ui_mode() -> str:
+    """Read the saved UI mode. Defaults to 'interactive'."""
+    try:
+        if _UI_MODE_FILE.exists():
+            data = _json.loads(_UI_MODE_FILE.read_text(encoding="utf-8"))
+            mode = str(data.get("mode", "interactive")).lower()
+            if mode in VALID_UI_MODES:
+                return mode
+    except Exception:
+        pass
+    return "interactive"
+
+def set_ui_mode(mode: str) -> str:
+    """Persist the UI mode. Returns the normalized mode actually saved."""
+    mode = str(mode).lower()
+    if mode not in VALID_UI_MODES:
+        mode = "interactive"
+    try:
+        _UI_MODE_FILE.write_text(_json.dumps({"mode": mode}), encoding="utf-8")
+    except Exception:
+        pass
+    return mode
+
 # Orb Colors
 ORB_IDLE_COLOR: str = "#4A90D9"
 ORB_LISTENING_COLOR: str = "#00FF88"

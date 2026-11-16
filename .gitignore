@@ -67,3 +67,6 @@ scratch_*.json
 _ayushi_test.py
 check_voices.py
 gitignore.txt
+
+# Local UI mode preference (runtime state)
+ui_mode.json

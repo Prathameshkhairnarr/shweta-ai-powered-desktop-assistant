@@ -67,7 +67,7 @@ class AvatarWindow(QMainWindow):
     _schedule_signal = pyqtSignal(object, tuple)
 
     def __init__(self, on_mic_click: Optional[Callable] = None, on_quick_action: Optional[Callable] = None,
-                 on_close: Optional[Callable] = None) -> None:
+                 on_close: Optional[Callable] = None, mode: Optional[str] = None) -> None:
         # Create QApplication if not already running
         self._app = QApplication.instance()
         if self._app is None:
@@ -81,6 +81,15 @@ class AvatarWindow(QMainWindow):
         self._is_closing = False
         self.state = self.STATE_IDLE
 
+        # --- UI mode: "interactive" (VRM avatar) or "serious" (orb + subtitles) ---
+        if mode is None:
+            try:
+                import config
+                mode = config.get_ui_mode()
+            except Exception:
+                mode = "interactive"
+        self.mode = mode if mode in ("interactive", "serious") else "interactive"
+
         # Connect schedule signal (thread-safe cross-thread calls)
         self._schedule_signal.connect(self._execute_scheduled)
 
@@ -90,8 +99,6 @@ class AvatarWindow(QMainWindow):
 
         # Window config
         self.setWindowTitle("Shweta")
-        self.setMinimumSize(280, 400)   # Min size
-        self.resize(400, 650)           # Default size (resizable)
         self.setWindowFlags(
             Qt.FramelessWindowHint |
             Qt.WindowStaysOnTopHint |
@@ -99,9 +106,8 @@ class AvatarWindow(QMainWindow):
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
 
-        # Position bottom-right
-        screen = QApplication.primaryScreen().geometry()
-        self.move(screen.width() - 420, screen.height() - 710)
+        # Size + position depend on the mode (serious = compact orb panel)
+        self._apply_mode_geometry()
 
         # Central widget
         central = QWidget(self)
@@ -194,17 +200,32 @@ class AvatarWindow(QMainWindow):
         show_action.triggered.connect(self._tray_show)
         hide_action = QAction("Hide", self)
         hide_action.triggered.connect(self._tray_hide)
+        # Mode toggle (Interactive avatar <-> Serious orb)
+        self._mode_action = QAction("Switch Mode", self)
+        self._mode_action.triggered.connect(self.toggle_mode)
         quit_action = QAction("Quit", self)
         quit_action.triggered.connect(self._close)
 
         tray_menu.addAction(show_action)
         tray_menu.addAction(hide_action)
         tray_menu.addSeparator()
+        tray_menu.addAction(self._mode_action)
+        tray_menu.addSeparator()
         tray_menu.addAction(quit_action)
 
         self._tray_icon.setContextMenu(tray_menu)
         self._tray_icon.activated.connect(self._tray_activated)
         self._tray_icon.show()
+        self._update_tray_mode_label()
+
+    def _update_tray_mode_label(self):
+        """Keep the tray toggle label showing where a click will take you."""
+        if getattr(self, "_mode_action", None) is None:
+            return
+        if self.mode == "serious":
+            self._mode_action.setText("Switch to Interactive (Avatar)")
+        else:
+            self._mode_action.setText("Switch to Serious (Orb)")
 
     def _tray_activated(self, reason):
         """Handle tray icon clicks."""
@@ -221,11 +242,58 @@ class AvatarWindow(QMainWindow):
         self.hide()
         self._was_hidden = True
 
+    def _apply_mode_geometry(self):
+        """Set window min-size / default-size / position for the current mode."""
+        screen = QApplication.primaryScreen().geometry()
+        if self.mode == "serious":
+            # Compact professional panel: orb + subtitle
+            self.setMinimumSize(300, 240)
+            self.resize(360, 300)
+            self.move(screen.width() - 390, screen.height() - 360)
+        else:
+            # Full 3D avatar
+            self.setMinimumSize(280, 400)
+            self.resize(400, 650)
+            self.move(screen.width() - 420, screen.height() - 710)
+
+    def _page_for_mode(self) -> str:
+        return "orb.html" if self.mode == "serious" else "viewer.html"
+
     def _load_page(self):
-        """Load viewer.html via local HTTP server with cache bust."""
+        """Load the mode's HTML via local HTTP server with cache bust."""
         import time
         bust = int(time.time())
-        self.web.setUrl(QUrl(f"http://127.0.0.1:{HTTP_PORT}/viewer.html?v={bust}"))
+        page = self._page_for_mode()
+        self.web.setUrl(QUrl(f"http://127.0.0.1:{HTTP_PORT}/{page}?v={bust}"))
+
+    def set_mode(self, mode: str) -> bool:
+        """
+        Switch UI mode live between 'interactive' (avatar) and 'serious' (orb).
+        Persists the choice and reloads the appropriate page. Returns True if
+        the mode actually changed.
+        """
+        mode = str(mode).lower()
+        if mode not in ("interactive", "serious"):
+            return False
+        if mode == self.mode:
+            return False
+        self.mode = mode
+        try:
+            import config
+            config.set_ui_mode(mode)
+        except Exception:
+            pass
+        # Resize/reposition then reload the matching page
+        self._apply_mode_geometry()
+        self._load_page()
+        # Re-apply current state once the new page has loaded
+        QTimer.singleShot(900, lambda: self.set_state(self.state))
+        self._update_tray_mode_label()
+        return True
+
+    def toggle_mode(self):
+        """Flip between the two modes (used by the tray menu)."""
+        self.set_mode("interactive" if self.mode == "serious" else "serious")
 
     # ========== PUBLIC API (same as old AssistantUI) ==========
 
@@ -378,6 +446,9 @@ class AvatarWindow(QMainWindow):
     def moveEvent(self, event):
         """Track window movement for shake/drag reactions."""
         super().moveEvent(event)
+        # Serious/professional mode stays quiet — no playful move reactions.
+        if self.mode == "serious":
+            return
         current_pos = self.pos()
 
         if self._last_move_pos is None:

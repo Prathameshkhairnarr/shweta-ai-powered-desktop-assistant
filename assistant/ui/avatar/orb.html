@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Shweta</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+  html, body {
+    width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    cursor: default;
+  }
+  #stage {
+    position: relative; width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: flex-start;
+    padding-top: 14px;
+  }
+  #drag-bar { position: absolute; top: 0; left: 0; right: 0; height: 20px; cursor: move; }
+  #orb-wrap {
+    position: relative; width: 190px; height: 190px;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  #orb-canvas { width: 190px; height: 190px; display: block; }
+  #status {
+    margin-top: 6px; font-size: 10.5px; letter-spacing: 1.8px;
+    text-transform: uppercase; font-weight: 600;
+    color: rgba(255,255,255,0.5); transition: color 0.35s ease; min-height: 13px;
+  }
+  #subtitle-wrap {
+    position: absolute; bottom: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: center; pointer-events: none;
+  }
+  #subtitle {
+    max-width: 100%;
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(22px) saturate(140%); -webkit-backdrop-filter: blur(22px) saturate(140%);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 16px; padding: 9px 15px;
+    color: #f2f5fa; font-size: 13.5px; line-height: 1.45; text-align: center;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.18);
+    opacity: 0; transform: translateY(8px);
+    transition: opacity 0.3s ease, transform 0.3s ease;
+  }
+  #subtitle.show { opacity: 1; transform: translateY(0); }
+  #subtitle .dots span {
+    display: inline-block; width: 6px; height: 6px; margin: 0 2px;
+    border-radius: 50%; background: #cdd8e6; animation: blink 1.3s infinite both;
+  }
+  #subtitle .dots span:nth-child(2) { animation-delay: 0.2s; }
+  #subtitle .dots span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="drag-bar"></div>
+  <div id="orb-wrap"><canvas id="orb-canvas" width="380" height="380"></canvas></div>
+  <div id="status">READY</div>
+  <div id="subtitle-wrap"><div id="subtitle"></div></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // Per-state blob palettes (Siri-like multicolour, tinted by state mood)
+  var PALETTES = {
+    idle:      [[0x3B,0x82,0xF6],[0x22,0xD3,0xEE],[0x81,0x8C,0xF8],[0x2D,0xD4,0xBF]],
+    listening: [[0x10,0xE0,0x8A],[0x34,0xD3,0x99],[0x6E,0xE7,0xB7],[0x22,0xD3,0xEE]],
+    thinking:  [[0xFB,0x92,0x3C],[0xF5,0x9E,0x0B],[0xFC,0xD3,0x4D],[0xF4,0x72,0x5B]],
+    speaking:  [[0x8B,0x5C,0xF6],[0xD9,0x46,0xEF],[0x60,0xA5,0xFA],[0xA7,0x8B,0xFA]]
+  };
+
+  var STATE_LABELS = { idle:"READY", listening:"LISTENING", thinking:"THINKING", speaking:"SPEAKING" };
+  var STATE_ACCENT = { idle:[0x5A,0xA8,0xF0], listening:[0x22,0xD3,0x99], thinking:[0xF5,0x9E,0x0B], speaking:[0xB5,0x7B,0xF6] };
+
+  // emotion gently biases the palette toward a hue
+  var EMOTION_TINT = {
+    happy:[0x2E,0xE6,0x9E], joy:[0x2E,0xE6,0x9E], fun:[0x2E,0xE6,0x9E], playful:[0x32,0xD6,0xC8],
+    sad:[0x5B,0x7A,0xC9], angry:[0xF4,0x5B,0x5B], surprised:[0xF5,0xC2,0x42],
+    relaxed:[0x56,0xC6,0xD6], calm:[0x56,0xC6,0xD6], curious:[0x7A,0xB8,0xF0],
+    think:[0xB4,0x8A,0xF0], neutral:null, bored:[0x8A,0x93,0xA6], sleepy:[0x6E,0x7C,0xB0],
+    wink:[0x32,0xD6,0xC8], pout:[0xE0,0x8A,0xB0]
+  };
+
+  var curState = "idle";
+  var palTarget = PALETTES.idle.map(function(c){return c.slice();});
+  var palDisp   = PALETTES.idle.map(function(c){return c.slice();});
+  var accTarget = STATE_ACCENT.idle.slice(), accDisp = STATE_ACCENT.idle.slice();
+  var emotionTint = null, emotionIntensity = 0;
+  var lipTarget = 0, lipDisp = 0;
+
+  var canvas = document.getElementById("orb-canvas");
+  var ctx = canvas.getContext("2d");
+  var statusEl = document.getElementById("status");
+  var subEl = document.getElementById("subtitle");
+  var subTimer = null;
+  var t = 0, last = performance.now();
+
+  function lerp(a,b,p){ return a+(b-a)*p; }
+  function mix(a,b,p){ return [lerp(a[0],b[0],p),lerp(a[1],b[1],p),lerp(a[2],b[2],p)]; }
+  function rgba(c,a){ return "rgba("+(c[0]|0)+","+(c[1]|0)+","+(c[2]|0)+","+a+")"; }
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+
+  // moving blobs — each wanders on its own orbit
+  var blobs = [
+    {ang:0.0, dist:0.30, r:0.72, sp:0.55, wob:1.3},
+    {ang:1.7, dist:0.38, r:0.64, sp:-0.42, wob:1.0},
+    {ang:3.2, dist:0.33, r:0.68, sp:0.68, wob:1.6},
+    {ang:4.9, dist:0.42, r:0.58, sp:-0.60, wob:0.8}
+  ];
+
+  function draw(now) {
+    var dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+
+    var cp = 1 - Math.pow(0.0006, dt);
+    for (var i=0;i<palDisp.length;i++)
+      for (var j=0;j<3;j++) palDisp[i][j] = lerp(palDisp[i][j], palTarget[i][j], cp);
+    for (var a=0;a<3;a++) accDisp[a] = lerp(accDisp[a], accTarget[a], cp);
+    lipDisp = lerp(lipDisp, lipTarget, 1-Math.pow(0.0000015,dt));
+    if (emotionIntensity > 0) emotionIntensity = Math.max(0, emotionIntensity - dt*0.05);
+
+    var W = canvas.width, H = canvas.height, cx = W/2, cy = H/2;
+    ctx.clearRect(0,0,W,H);
+
+    var breathe = Math.sin(t*1.5)*0.03 + 1;
+    var speakBoost = (curState==="speaking") ? lipDisp*0.12 : 0;
+    var listenPulse = (curState==="listening") ? (Math.sin(t*5.5)*0.022+0.022) : 0;
+    var R = 104 * (breathe + speakBoost + listenPulse);
+
+    var swirl = (curState==="thinking") ? 2.4 : (curState==="speaking" ? 1.5+lipDisp : 1.0);
+
+    // ---- outer soft glow ----
+    var halo = ctx.createRadialGradient(cx,cy,R*0.55,cx,cy,R*1.9);
+    halo.addColorStop(0, rgba(accDisp,0.26));
+    halo.addColorStop(1, rgba(accDisp,0));
+    ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx,cy,R*1.9,0,Math.PI*2); ctx.fill();
+
+    // ---- glass body: clip to circle ----
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.clip();
+
+    // frosted base
+    var baseg = ctx.createRadialGradient(cx,cy-R*0.2,R*0.2,cx,cy,R);
+    baseg.addColorStop(0, "rgba(40,48,66,0.55)");
+    baseg.addColorStop(1, "rgba(14,18,28,0.75)");
+    ctx.fillStyle = baseg; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
+
+    // fluid colour blobs (blurred + screen-blended = Siri gradient)
+    ctx.globalCompositeOperation = "screen";
+    ctx.filter = "blur(26px)";
+    for (var b=0;b<blobs.length;b++){
+      var bl = blobs[b];
+      var e = emotionTint ? mix(palDisp[b], emotionTint, 0.45*emotionIntensity) : palDisp[b];
+      var ang = bl.ang + t*bl.sp*swirl;
+      var dd = bl.dist + Math.sin(t*bl.wob + b)*0.06;
+      var amp = 1 + speakBoost*2.2 + (curState==="listening"?listenPulse*3:0);
+      var bx = cx + Math.cos(ang)*dd*R;
+      var by = cy + Math.sin(ang)*dd*R;
+      var br = bl.r*R*amp;
+      var bg = ctx.createRadialGradient(bx,by,0,bx,by,br);
+      bg.addColorStop(0, rgba(e,0.95));
+      bg.addColorStop(0.55, rgba(e,0.5));
+      bg.addColorStop(1, rgba(e,0));
+      ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(bx,by,br,0,Math.PI*2); ctx.fill();
+    }
+    ctx.filter = "none";
+    ctx.globalCompositeOperation = "source-over";
+
+    // inner depth vignette for glass
+    var vg = ctx.createRadialGradient(cx,cy,R*0.55,cx,cy,R);
+    vg.addColorStop(0, "rgba(0,0,0,0)");
+    vg.addColorStop(1, "rgba(0,0,0,0.35)");
+    ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
+
+    // top glass sheen (specular highlight)
+    var sheen = ctx.createRadialGradient(cx-R*0.28, cy-R*0.42, R*0.05, cx-R*0.28, cy-R*0.42, R*0.95);
+    sheen.addColorStop(0, "rgba(255,255,255,0.4)");
+    sheen.addColorStop(0.4, "rgba(255,255,255,0.08)");
+    sheen.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = sheen; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
+
+    ctx.restore(); // unclip
+
+    // ---- glass rim ----
+    ctx.beginPath(); ctx.arc(cx,cy,R-1,0,Math.PI*2);
+    ctx.lineWidth = 1.6; ctx.strokeStyle = "rgba(255,255,255,0.28)"; ctx.stroke();
+    // bright arc on the upper-left rim
+    ctx.beginPath(); ctx.arc(cx,cy,R-1, Math.PI*1.05, Math.PI*1.65);
+    ctx.lineWidth = 2.4; ctx.strokeStyle = rgba(mix(accDisp,[255,255,255],0.65),0.6); ctx.stroke();
+
+    // thinking orbiting glint
+    if (curState==="thinking"){
+      var ox = cx+Math.cos(t*3)*(R+9), oy = cy+Math.sin(t*3)*(R+9);
+      ctx.beginPath(); ctx.arc(ox,oy,4,0,Math.PI*2);
+      ctx.fillStyle = rgba([255,255,255],0.9); ctx.shadowColor=rgba(accDisp,0.9); ctx.shadowBlur=10; ctx.fill(); ctx.shadowBlur=0;
+    }
+
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+
+  // ---------- public API ----------
+  window.setAvatarState = function (state) {
+    if (!PALETTES[state]) return;
+    curState = state;
+    palTarget = PALETTES[state].map(function(c){return c.slice();});
+    accTarget = STATE_ACCENT[state].slice();
+    statusEl.textContent = STATE_LABELS[state] || "";
+    statusEl.style.color = rgba(STATE_ACCENT[state], 0.72);
+    if (state === "idle") lipTarget = 0;
+  };
+  window.setLipSync = function (v) { lipTarget = clamp(v,0,1); };
+  window.setEmotion = function (emotion, intensity) {
+    var tint = EMOTION_TINT[emotion];
+    emotionTint = tint ? tint.slice() : null;
+    emotionIntensity = tint ? (intensity||0.8) : 0;
+  };
+  window.setStatusText = function (text) { if (text && text.length) showSub(text, 6); };
+
+  function showSub(text, duration) {
+    if (subTimer){ clearTimeout(subTimer); subTimer=null; }
+    subEl.textContent = text; subEl.classList.add("show");
+    if (duration>0) subTimer = setTimeout(function(){ subEl.classList.remove("show"); }, duration*1000);
+  }
+  window.showChatBubble = function (text, duration) { showSub(text, duration||5); };
+  window.showTypingBubble = function () {
+    if (subTimer){ clearTimeout(subTimer); subTimer=null; }
+    subEl.innerHTML = '<span class="dots"><span></span><span></span><span></span></span>';
+    subEl.classList.add("show");
+  };
+  window.hideChatBubble = function () {
+    if (subTimer){ clearTimeout(subTimer); subTimer=null; }
+    subEl.classList.remove("show");
+  };
+
+  // avatar-only calls → harmless no-ops
+  window.setReactionAnimation = function () {};
+  window.setMicroExpression = function () {};
+  window.triggerIdleAnimation = function () {};
+  window.changeStyle = function () {};
+  window.playLaunchGreeting = function () {};
+
+  // ---------- drag + click = mic ----------
+  var dragging=false, moved=false, dX=0, dY=0;
+  document.addEventListener("mousedown", function(e){ dragging=true; moved=false; dX=e.screenX-window.screenX; dY=e.screenY-window.screenY; });
+  document.addEventListener("mousemove", function(e){ if(dragging){ moved=true; document.title="DRAG:"+(e.screenX-dX)+":"+(e.screenY-dY); } });
+  document.addEventListener("mouseup", function(e){
+    if(dragging){ dragging=false;
+      if(!moved && e.target.closest("#orb-wrap")){ document.title="MIC_CLICK"; setTimeout(function(){document.title="Shweta";},100); }
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -591,7 +591,22 @@ class ShwetaAssistant:
         # Execute action first (if any)
         action_message = ""
         if action and action not in ("none", "agent_task"):
-            if action == "clear_history":
+            if action == "set_mode":
+                _m = str(params.get("mode", "")).lower()
+                if _m in ("serious", "professional", "office", "orb"):
+                    _m = "serious"
+                elif _m in ("interactive", "avatar", "normal", "casual"):
+                    _m = "interactive"
+                changed = False
+                if _m in ("serious", "interactive") and hasattr(self.ui, "set_mode"):
+                    try:
+                        changed = self.ui.set_mode(_m)
+                    except Exception:
+                        changed = False
+                if not reply:
+                    reply = (f"{_m.capitalize()} mode on kar diya." if changed
+                             else f"Main pehle se {_m} mode mein hoon.")
+            elif action == "clear_history":
                 self.ai_brain.clear_history()
             else:
                 long_actions = ["identify_music", "react_to_screen", "read_screen", "browser_agent_task", "search_file", "play_youtube"]
@@ -781,6 +796,32 @@ class ShwetaAssistant:
             True if a special command was handled.
         """
         text_lower = text.lower().strip()
+
+        # === UI MODE SWITCH (Serious orb <-> Interactive avatar) ===
+        _serious_triggers = ["serious mode", "professional mode", "office mode", "orb mode",
+                             "serious mod", "professional mod", "serious ho ja", "professional ban"]
+        _interactive_triggers = ["interactive mode", "avatar mode", "normal mode", "avatar dikha",
+                                "interactive mod", "avatar mod", "casual mode", "ghar wala mode"]
+        _mode_req = None
+        if any(t in text_lower for t in _serious_triggers):
+            _mode_req = "serious"
+        elif any(t in text_lower for t in _interactive_triggers):
+            _mode_req = "interactive"
+        if _mode_req:
+            changed = False
+            if hasattr(self.ui, "set_mode"):
+                try:
+                    changed = self.ui.set_mode(_mode_req)
+                except Exception:
+                    changed = False
+            if _mode_req == "serious":
+                reply = "Serious mode on kar diya." if changed else "Main pehle se serious mode mein hoon."
+            else:
+                reply = "Interactive mode on kar diya." if changed else "Main pehle se interactive mode mein hoon."
+            self.ui.schedule(self.ui.show_chat_bubble, reply, 4.0)
+            self.voice_output.speak(reply, callback=self._on_speaking_done)
+            self._is_processing = False
+            return True
 
         # === MUSIC PLAYBACK CONTROL (when a song/video is playing) ===
         # Route volume/skip/stop to the TAB/media, not system volume or closing
