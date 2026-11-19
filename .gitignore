@@ -70,3 +70,6 @@ gitignore.txt
 
 # Local UI mode preference (runtime state)
 ui_mode.json
+
+# Local Spotify play-button calibration
+spotify_calib.json

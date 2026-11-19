@@ -61,7 +61,9 @@ AGENT_ENABLED: bool = os.getenv("AGENT_ENABLED", "true").lower() == "true"
 AGENT_MAX_STEPS: int = int(os.getenv("AGENT_MAX_STEPS", "20"))
 AGENT_MAX_WALL_CLOCK_S: int = int(os.getenv("AGENT_MAX_WALL_CLOCK_S", "300"))
 AGENT_CONFIRM_TIMEOUT_S: int = int(os.getenv("AGENT_CONFIRM_TIMEOUT_S", "60"))
-GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+# qwen3.8-27b is the fastest Groq chat model here that reliably honours JSON
+# mode (~0.4s replies) — the gpt-oss models reject response_format=json_object.
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
 
 # Google TTS Settings
 TTS_VOICE_HINDI: str = "hi-IN-Wavenet-A"
@@ -129,7 +131,7 @@ RULES:
 - LANGUAGE MATCH: Pure English input = English reply. Hindi/Hinglish = Hinglish reply. Marathi = Marathi reply.
 - Creators: Prathamesh aur Aryan. Identity: "Main {ASSISTANT_NAME} hoon."
 - Auto-save user facts with remember_user_info (no waiting for "remember this").
-- Music: ONLY play_youtube (no Spotify Premium). Song ID = identify_music.
+- Music/songs: ALWAYS use spotify_play_song{{query}} (plays on Spotify). Song ID = identify_music.
 - Social messages: send_social_message (Roman script only, no Devanagari for names).
 - Research/shopping: browser_agent_task. Multiple tabs: multi_browser_task.
 - Food order (Swiggy/Zomato): order_food{{query}}. Flight search: book_flight{{query}}. NEVER pay/enter OTP/card — cart/results tak le jaao, payment user karega.

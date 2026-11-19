@@ -36,10 +36,27 @@ AVATAR_DIR = Path(__file__).parent / "avatar"
 HTTP_PORT = 8765
 
 
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    """Serve avatar files without ever touching sys.stderr.
+
+    BaseHTTPRequestHandler.log_message() writes to sys.stderr for every
+    request. Under pythonw.exe or a windowed PyInstaller build there is no
+    console and sys.stderr is None, so that write raises mid-response and the
+    browser gets ERR_EMPTY_RESPONSE. Route logs to the logger instead.
+    """
+    def log_message(self, fmt, *args):
+        try:
+            logger.debug("[http] " + (fmt % args))
+        except Exception:
+            pass
+
+
 def _start_local_server():
-    """Start a simple HTTP server to serve avatar files (VRM, HTML)."""
-    handler = partial(http.server.SimpleHTTPRequestHandler, directory=str(AVATAR_DIR))
-    server = http.server.HTTPServer(("127.0.0.1", HTTP_PORT), handler)
+    """Start a threaded HTTP server to serve avatar files (VRM, HTML)."""
+    handler = partial(_QuietHandler, directory=str(AVATAR_DIR))
+    # ThreadingHTTPServer so parallel resource loads (VRM + textures) don't stall.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", HTTP_PORT), handler)
+    server.daemon_threads = True
     server.serve_forever()
 
 
@@ -67,7 +84,8 @@ class AvatarWindow(QMainWindow):
     _schedule_signal = pyqtSignal(object, tuple)
 
     def __init__(self, on_mic_click: Optional[Callable] = None, on_quick_action: Optional[Callable] = None,
-                 on_close: Optional[Callable] = None, mode: Optional[str] = None) -> None:
+                 on_close: Optional[Callable] = None, mode: Optional[str] = None,
+                 on_text_submit: Optional[Callable] = None) -> None:
         # Create QApplication if not already running
         self._app = QApplication.instance()
         if self._app is None:
@@ -77,6 +95,7 @@ class AvatarWindow(QMainWindow):
 
         self.on_mic_click = on_mic_click
         self._on_quick_action = on_quick_action
+        self._on_text_submit = on_text_submit
         self._on_close = on_close
         self._is_closing = False
         self.state = self.STATE_IDLE
@@ -203,6 +222,9 @@ class AvatarWindow(QMainWindow):
         # Mode toggle (Interactive avatar <-> Serious orb)
         self._mode_action = QAction("Switch Mode", self)
         self._mode_action.triggered.connect(self.toggle_mode)
+        # Desktop companion (roam the screen)
+        self._companion_action = QAction("Companion Mode (roam desktop)", self)
+        self._companion_action.triggered.connect(self._toggle_companion)
         quit_action = QAction("Quit", self)
         quit_action.triggered.connect(self._close)
 
@@ -210,6 +232,7 @@ class AvatarWindow(QMainWindow):
         tray_menu.addAction(hide_action)
         tray_menu.addSeparator()
         tray_menu.addAction(self._mode_action)
+        tray_menu.addAction(self._companion_action)
         tray_menu.addSeparator()
         tray_menu.addAction(quit_action)
 
@@ -217,6 +240,14 @@ class AvatarWindow(QMainWindow):
         self._tray_icon.activated.connect(self._tray_activated)
         self._tray_icon.show()
         self._update_tray_mode_label()
+
+    def _toggle_companion(self):
+        if getattr(self, "_companion", False):
+            self.stop_companion()
+            self._companion_action.setText("Companion Mode (roam desktop)")
+        else:
+            self.start_companion()
+            self._companion_action.setText("Stop Companion (dock avatar)")
 
     def _update_tray_mode_label(self):
         """Keep the tray toggle label showing where a click will take you."""
@@ -246,10 +277,10 @@ class AvatarWindow(QMainWindow):
         """Set window min-size / default-size / position for the current mode."""
         screen = QApplication.primaryScreen().geometry()
         if self.mode == "serious":
-            # Compact professional panel: orb + subtitle
-            self.setMinimumSize(300, 240)
-            self.resize(360, 300)
-            self.move(screen.width() - 390, screen.height() - 360)
+            # Apple live-activity dock: wide pill, anchored top-center
+            self.setMinimumSize(420, 150)
+            self.resize(540, 180)
+            self.move(int((screen.width() - 540) / 2), 12)
         else:
             # Full 3D avatar
             self.setMinimumSize(280, 400)
@@ -257,14 +288,15 @@ class AvatarWindow(QMainWindow):
             self.move(screen.width() - 420, screen.height() - 710)
 
     def _page_for_mode(self) -> str:
-        return "orb.html" if self.mode == "serious" else "viewer.html"
+        return "dock.html" if self.mode == "serious" else "viewer.html"
 
     def _load_page(self):
         """Load the mode's HTML via local HTTP server with cache bust."""
         import time
         bust = int(time.time())
         page = self._page_for_mode()
-        self.web.setUrl(QUrl(f"http://127.0.0.1:{HTTP_PORT}/{page}?v={bust}"))
+        extra = "&companion=1" if getattr(self, "_companion", False) else ""
+        self.web.setUrl(QUrl(f"http://127.0.0.1:{HTTP_PORT}/{page}?v={bust}{extra}"))
 
     def set_mode(self, mode: str) -> bool:
         """
@@ -294,6 +326,116 @@ class AvatarWindow(QMainWindow):
     def toggle_mode(self):
         """Flip between the two modes (used by the tray menu)."""
         self.set_mode("interactive" if self.mode == "serious" else "serious")
+
+    # ========== DESKTOP COMPANION (premium) ==========
+    # Full-body avatar that roams the bottom of the desktop (Desktop-Mate style):
+    # peeks, walks around on its own (timepass), faces its direction, and can be
+    # driven to a screen spot ("walk to the taskbar, then open the app").
+
+    def set_facing(self, direction: int) -> None:
+        self._run_js(f"if(window.setFacing) window.setFacing({int(direction)})")
+
+    def start_companion(self) -> None:
+        """Turn on the roaming full-body desktop companion."""
+        if getattr(self, "_companion", False):
+            return
+        self._companion = True
+        self.mode = "interactive"  # companion uses the VRM page
+        # availableGeometry excludes the taskbar → her feet rest ON the taskbar
+        # (the work-area bottom), never below it / off-screen.
+        avail = QApplication.primaryScreen().availableGeometry()
+        self._screen_x0 = avail.x()
+        self._screen_w = avail.width()
+        self._screen_h = avail.height()
+        # Tall, narrow window so the full body fits; sit on the taskbar edge.
+        self.setMinimumSize(200, 340)
+        self.resize(260, 440)
+        # Window bottom sits at the top of the taskbar; feet are near the window
+        # bottom, so she stands ON the taskbar.
+        self._comp_y = avail.y() + avail.height() - self.height()
+        self.move(avail.x() + avail.width() - 320, self._comp_y)
+        self._load_page()  # reloads with ?companion=1 → full-body camera
+        # Walk/timepass state
+        self._walk_target_x = self.x()
+        self._walk_speed = 2.2
+        self._comp_paused = False
+        if not hasattr(self, "_comp_timer"):
+            self._comp_timer = QTimer(self)
+            self._comp_timer.timeout.connect(self._companion_tick)
+        self._comp_timer.start(30)
+        if not hasattr(self, "_comp_plan_timer"):
+            self._comp_plan_timer = QTimer(self)
+            self._comp_plan_timer.timeout.connect(self._companion_plan)
+        self._comp_plan_timer.start(1)  # fires once, reschedules itself
+        logger.info("[Companion] started")
+
+    def stop_companion(self) -> None:
+        if not getattr(self, "_companion", False):
+            return
+        self._companion = False
+        if hasattr(self, "_comp_timer"):
+            self._comp_timer.stop()
+        if hasattr(self, "_comp_plan_timer"):
+            self._comp_plan_timer.stop()
+        self.set_facing(0)
+        self._apply_mode_geometry()
+        self._load_page()
+        logger.info("[Companion] stopped")
+
+    def _companion_plan(self) -> None:
+        """Pick the next thing to do: wander to a new spot, or pause and idle."""
+        import random
+        self._comp_plan_timer.stop()
+        if not getattr(self, "_companion", False):
+            return
+        if random.random() < 0.35:
+            # Idle a while (stand, look around)
+            self._comp_paused = True
+            self.set_facing(0)
+            self._comp_plan_timer.start(random.randint(3000, 7000))
+        else:
+            # Wander to a new x along the taskbar (within the visible screen)
+            self._comp_paused = False
+            x0 = getattr(self, "_screen_x0", 0) + 20
+            x1 = getattr(self, "_screen_x0", 0) + self._screen_w - self.width() - 20
+            self._walk_target_x = random.randint(x0, max(x0, x1))
+            self._comp_plan_timer.start(random.randint(6000, 12000))
+
+    def _companion_tick(self) -> None:
+        """Move one step toward the walk target; face the direction."""
+        if not getattr(self, "_companion", False) or getattr(self, "_comp_paused", False):
+            return
+        cur = self.x()
+        dx = self._walk_target_x - cur
+        if abs(dx) <= self._walk_speed:
+            self.move(self._walk_target_x, self.y())
+            self.set_facing(0)
+            self._comp_paused = True
+            return
+        step = self._walk_speed if dx > 0 else -self._walk_speed
+        self.set_facing(1 if dx > 0 else -1)
+        self.move(int(cur + step), self.y())
+
+    def walk_to_and_open(self, screen_x: int, on_arrive=None) -> None:
+        """Walk the companion to a screen x, then run on_arrive (e.g. open app)."""
+        if not getattr(self, "_companion", False):
+            if on_arrive:
+                on_arrive()
+            return
+        self._comp_paused = False
+        self._walk_target_x = max(0, min(self._screen_w - self.width(), int(screen_x - self.width() / 2)))
+
+        def _check():
+            if abs(self.x() - self._walk_target_x) <= self._walk_speed + 1:
+                self._arrive_timer.stop()
+                if on_arrive:
+                    try:
+                        on_arrive()
+                    except Exception:
+                        pass
+        self._arrive_timer = QTimer(self)
+        self._arrive_timer.timeout.connect(_check)
+        self._arrive_timer.start(60)
 
     # ========== PUBLIC API (same as old AssistantUI) ==========
 
@@ -373,6 +515,71 @@ class AvatarWindow(QMainWindow):
         """Hide the chat bubble."""
         self._run_js("if(window.hideChatBubble) window.hideChatBubble()")
 
+    # ========== DOCK (serious mode) PASS-THROUGHS ==========
+    # These drive the live-activity dock. They are no-ops in avatar mode because
+    # viewer.html doesn't define these JS functions (every call is guarded).
+
+    @staticmethod
+    def _js_str(s) -> str:
+        return str(s).replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+
+    def set_vitals(self, time_str=None, battery=None, weather=None) -> None:
+        a = "null" if time_str is None else f"'{self._js_str(time_str)}'"
+        b = "null" if battery is None else f"'{self._js_str(battery)}'"
+        c = "null" if weather is None else f"'{self._js_str(weather)}'"
+        self._run_js(f"if(window.setVitals) window.setVitals({a},{b},{c})")
+
+    def set_now_playing(self, title, artist="", c1="#8b5cf6", c2="#22d3ee") -> None:
+        self._run_js(
+            f"if(window.setNowPlaying) window.setNowPlaying('{self._js_str(title)}',"
+            f"'{self._js_str(artist)}','{c1}','{c2}')"
+        )
+
+    def set_lyric(self, done="", cur="", rest="") -> None:
+        self._run_js(
+            f"if(window.setLyric) window.setLyric('{self._js_str(done)}',"
+            f"'{self._js_str(cur)}','{self._js_str(rest)}')"
+        )
+
+    def clear_now_playing(self) -> None:
+        self._run_js("if(window.clearNowPlaying) window.clearNowPlaying()")
+
+    def set_timer_display(self, label, seconds) -> None:
+        try:
+            secs = int(seconds)
+        except Exception:
+            return
+        self._run_js(f"if(window.startTimer) window.startTimer('{self._js_str(label)}',{secs})")
+
+    def stop_timer_display(self) -> None:
+        self._run_js("if(window.stopTimer) window.stopTimer()")
+
+    def set_activity(self, kind, label, progress=-1) -> None:
+        self._run_js(
+            f"if(window.setActivity) window.setActivity('{self._js_str(kind)}',"
+            f"'{self._js_str(label)}',{int(progress)})"
+        )
+
+    def clear_activity(self) -> None:
+        self._run_js("if(window.clearActivity) window.clearActivity()")
+
+    def set_steps(self, kind, steps) -> None:
+        """steps: list of (text, status) where status is 'done'|'now'|'wait'."""
+        import json as _json
+        arr = [{"t": self._js_str(txt), "s": st} for (txt, st) in steps]
+        self._run_js(f"if(window.setSteps) window.setSteps('{self._js_str(kind)}', {_json.dumps(arr)})")
+
+    def ask_confirm(self, title, sub="") -> None:
+        self._run_js(
+            f"if(window.askConfirm) window.askConfirm('{self._js_str(title)}','{self._js_str(sub)}')"
+        )
+
+    def push_nudge(self, icon, title, desc="") -> None:
+        self._run_js(
+            f"if(window.pushNudge) window.pushNudge('{self._js_str(icon)}',"
+            f"'{self._js_str(title)}','{self._js_str(desc)}')"
+        )
+
     # ========== INTERNAL ==========
 
     def _execute_scheduled(self, func, args):
@@ -416,6 +623,14 @@ class AvatarWindow(QMainWindow):
             # Avatar clicked — trigger mic
             if self._mic_enabled and self.on_mic_click:
                 self.on_mic_click()
+        elif title.startswith('CHAT:'):
+            # Typed command or dock Haan/Nahi button — process as if spoken.
+            text = title[5:].strip()
+            if text and self._on_text_submit:
+                try:
+                    self._on_text_submit(text)
+                except Exception as e:
+                    logger.warning(f"Text submit failed: {e}")
         elif title.startswith('ACTION:'):
             # Quick action button clicked
             if self._on_quick_action:
@@ -446,8 +661,9 @@ class AvatarWindow(QMainWindow):
     def moveEvent(self, event):
         """Track window movement for shake/drag reactions."""
         super().moveEvent(event)
-        # Serious/professional mode stays quiet — no playful move reactions.
-        if self.mode == "serious":
+        # Serious mode and companion roaming stay quiet — no playful move
+        # reactions (the companion moves constantly, which would chatter nonstop).
+        if self.mode == "serious" or getattr(self, "_companion", False):
             return
         current_pos = self.pos()
 

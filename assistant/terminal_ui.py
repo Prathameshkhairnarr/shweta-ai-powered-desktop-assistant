@@ -207,8 +207,17 @@ def setup_terminal_logging(level: str = "INFO") -> None:
         "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
     ))
 
+    # Session handler — full INFO detail (command → brain → action) to a fresh
+    # file each run, so the live flow can be inspected without the console.
+    session_handler = logging.FileHandler(LOGS_DIR / "session.log", mode="w", encoding="utf-8")
+    session_handler.setLevel(logging.INFO)
+    session_handler.setFormatter(logging.Formatter(
+        "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+    ))
+
     root.addHandler(console)
     root.addHandler(file_handler)
+    root.addHandler(session_handler)
 
     # Suppress noisy third-party loggers
     for noisy in [

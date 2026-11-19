@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Shweta</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none;
+    font-family:"Segoe UI",system-ui,-apple-system,sans-serif;}
+  html,body{width:100%;height:100%;background:transparent;overflow:hidden;cursor:default;}
+  body{padding:10px;}
+
+  #dock{position:relative;width:100%;height:100%;border-radius:26px;overflow:hidden;
+    background:linear-gradient(180deg, rgba(20,20,24,0.96), rgba(7,7,9,0.98));
+    box-shadow:0 22px 55px rgba(0,0,0,0.62);
+    display:flex;flex-direction:column;}
+  #aura{position:absolute;inset:-2px;border-radius:26px;pointer-events:none;
+    background:radial-gradient(120% 150% at 16% 0%, var(--aura, rgba(120,150,220,0.10)), transparent 55%);
+    transition:background .8s ease;}
+  #sheen{position:absolute;top:0;left:0;right:0;height:46%;pointer-events:none;
+    background:linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0));}
+
+  #row{position:relative;z-index:3;flex:1;display:flex;align-items:center;gap:14px;padding:0 16px;}
+  #mascot{width:66px;height:66px;flex:0 0 auto;display:block;cursor:pointer;}
+
+  #center{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:3px;}
+  #eyebrow{display:flex;align-items:center;gap:7px;font-size:10.5px;letter-spacing:1.4px;
+    text-transform:uppercase;font-weight:700;color:var(--accent,#8ec3ff);min-height:13px;}
+  #eyebrow .sdot{width:7px;height:7px;border-radius:50%;background:var(--accent,#8ec3ff);
+    box-shadow:0 0 8px var(--accent,#8ec3ff);}
+  #main{font-size:16px;font-weight:600;color:#fff;line-height:1.25;text-shadow:0 1px 6px rgba(0,0,0,0.4);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:20px;}
+  #sub{font-size:12px;color:rgba(255,255,255,0.65);line-height:1.3;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:15px;}
+  #main.lyric{color:#fff;text-shadow:0 0 18px var(--accent,#8ec3ff);}
+  #main.lyric.anim{animation:lyricIn .55s cubic-bezier(.2,.75,.25,1);}
+  @keyframes lyricIn{from{opacity:0;transform:translateY(12px);filter:blur(5px);}
+    to{opacity:1;transform:translateY(0);filter:blur(0);}}
+  #sub.upnext{opacity:.45;font-style:normal;}
+  .dots span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;
+    background:var(--accent,#8ec3ff);animation:bl 1.3s infinite both;}
+  .dots span:nth-child(2){animation-delay:.2s;}.dots span:nth-child(3){animation-delay:.4s;}
+  @keyframes bl{0%,80%,100%{opacity:.25;}40%{opacity:1;}}
+
+  #steps{display:none;flex-direction:column;gap:2px;margin-top:1px;}
+  #steps .st{font-size:11.5px;color:rgba(255,255,255,0.5);display:flex;align-items:center;gap:7px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #steps .st .k{width:13px;flex:0 0 auto;text-align:center;}
+  #steps .st.done{color:#8fcf4f;}#steps .st.now{color:#e6ecf5;}
+
+  #prog{height:4px;border-radius:3px;margin-top:6px;background:rgba(255,255,255,0.12);overflow:hidden;display:none;}
+  #prog .fill{height:100%;width:30%;border-radius:3px;background:linear-gradient(90deg,var(--accent,#8ec3ff),#fff);transition:width .5s ease;}
+  #prog.indet .fill{width:40%;animation:slide 1.3s infinite ease-in-out;}
+  @keyframes slide{0%{margin-left:-40%;}100%{margin-left:100%;}}
+
+  #right{flex:0 0 auto;display:flex;align-items:center;justify-content:flex-end;min-width:150px;}
+  #ambient{display:flex;flex-direction:column;align-items:flex-end;gap:3px;text-align:right;}
+  #clock{font-size:22px;font-weight:700;color:#fff;line-height:1;text-shadow:0 1px 8px rgba(0,0,0,0.4);}
+  #clock .ap{font-size:11px;font-weight:600;color:rgba(255,255,255,0.6);margin-left:4px;}
+  #date{font-size:11px;color:rgba(255,255,255,0.6);}
+  #chips{display:flex;gap:7px;margin-top:4px;}
+  #chips .chip{display:flex;align-items:center;gap:3px;font-size:11px;color:rgba(255,255,255,0.78);
+    background:rgba(255,255,255,0.09);border:1px solid rgba(255,255,255,0.12);border-radius:9px;padding:2px 7px;}
+  #disc{width:54px;height:54px;border-radius:50%;display:none;position:relative;
+    background:conic-gradient(from 0deg, var(--c1,#8b5cf6), var(--c2,#22d3ee), var(--c1,#8b5cf6));
+    box-shadow:0 4px 18px rgba(0,0,0,0.5), inset 0 0 0 1px rgba(255,255,255,0.18);animation:spin 6s linear infinite;}
+  #disc::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;
+    background:rgba(14,16,24,0.9);top:50%;left:50%;transform:translate(-50%,-50%);box-shadow:inset 0 0 0 2px rgba(255,255,255,0.25);}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  #ring{display:none;}#ring text{font-size:15px;font-weight:700;fill:#fff;}
+
+  #confirm{position:absolute;inset:0;z-index:10;border-radius:26px;display:none;align-items:center;gap:14px;padding:0 18px;
+    background:linear-gradient(180deg, rgba(34,27,11,0.98), rgba(16,12,6,0.99));
+    border:1px solid rgba(240,178,77,0.40);box-shadow:inset 0 1px 0 rgba(255,255,255,0.14);}
+  #confirm.show{display:flex;}
+  #confirm .ctxt{flex:1;min-width:0;}
+  #confirm .ceb{font-size:10px;letter-spacing:1.3px;font-weight:700;color:#f0b24d;}
+  #confirm .ctitle{font-size:15px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #confirm .csub{font-size:11px;color:rgba(255,255,255,0.6);}
+  .cbtn{font-size:13px;font-weight:600;padding:8px 16px;border-radius:12px;cursor:pointer;flex:0 0 auto;border:1px solid transparent;}
+  .cbtn.yes{background:#1d9e75;color:#eafff6;}.cbtn.no{background:rgba(255,255,255,0.08);color:#cdd5e4;border-color:rgba(255,255,255,0.14);}
+
+  #typebtn{position:absolute;bottom:6px;right:14px;z-index:5;font-size:13px;color:rgba(255,255,255,0.4);cursor:pointer;transition:color .2s;}
+  #typebtn:hover{color:rgba(255,255,255,0.9);}
+  #typebox{position:absolute;inset:0;z-index:12;display:none;align-items:center;padding:0 18px;
+    background:rgba(14,16,24,0.92);border-radius:26px;}
+  #typebox input{flex:1;background:transparent;border:none;outline:none;color:#fff;font-size:15px;}
+  #typebox .hint{font-size:11px;color:rgba(255,255,255,0.4);margin-left:10px;}
+</style>
+</head>
+<body>
+<div id="dock">
+  <div id="aura"></div>
+  <div id="sheen"></div>
+  <div id="row">
+    <canvas id="mascot" width="132" height="132"></canvas>
+    <div id="center">
+      <div id="eyebrow"><span class="sdot"></span><span id="eyebrow-txt">SHWETA</span></div>
+      <div id="main">Namaste! Kuch bhi poochho</div>
+      <div id="sub">Mic pe click karo ya "Shweta" bolo</div>
+      <div id="steps"></div>
+      <div id="prog"><div class="fill"></div></div>
+    </div>
+    <div id="right">
+      <div id="ambient">
+        <div id="clock">--:--<span class="ap"></span></div>
+        <div id="date"></div>
+        <div id="chips"><span class="chip" id="chip-batt">🔋 --</span><span class="chip" id="chip-weather">☁️ --</span></div>
+      </div>
+      <div id="disc"></div>
+      <svg id="ring" width="56" height="56" viewBox="0 0 56 56">
+        <circle cx="28" cy="28" r="23" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="4"/>
+        <circle id="ring-fg" cx="28" cy="28" r="23" fill="none" stroke="var(--accent,#8ec3ff)" stroke-width="4"
+          stroke-linecap="round" transform="rotate(-90 28 28)" stroke-dasharray="144.5" stroke-dashoffset="0"/>
+        <text id="ring-txt" x="28" y="33" text-anchor="middle">0</text>
+      </svg>
+    </div>
+  </div>
+
+  <div id="confirm"><canvas width="0" height="0" style="display:none"></canvas>
+    <div class="ctxt"><div class="ceb">CONFIRM</div><div class="ctitle" id="c-title"></div><div class="csub" id="c-sub"></div></div>
+    <div class="cbtn yes" id="c-yes">Haan</div><div class="cbtn no" id="c-no">Nahi</div></div>
+
+  <div id="typebtn" title="Type a command">⌨</div>
+  <div id="typebox"><input id="typein" placeholder="Shweta ko likho…" /><span class="hint">Enter ↵</span></div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // accent per state — coucou vibe: blue=working, green=done, amber=waiting
+  var STATE={idle:{a:[0x8e,0xc3,0xff],l:"READY"},listening:{a:[0x37,0x9a,0xf0],l:"LISTENING"},
+    thinking:{a:[0x37,0x8a,0xdd],l:"WORKING"},speaking:{a:[0x6f,0xb0,0xf5],l:"SPEAKING"}};
+  var EMO={happy:[0x5f,0xd3,0xa6],joy:[0x5f,0xd3,0xa6],fun:[0x5f,0xd3,0xa6],playful:[0x32,0xd6,0xc8],
+    sad:[0x5b,0x7a,0xc9],angry:[0xf4,0x5b,0x5b],surprised:[0xf5,0xc2,0x42],relaxed:[0x56,0xc6,0xd6],
+    calm:[0x56,0xc6,0xd6],curious:[0x7a,0xb8,0xf0],think:[0xb4,0x8a,0xf0],neutral:null};
+
+  var el=function(id){return document.getElementById(id);};
+  var dock=el("dock"),cvs=el("mascot"),mx=cvs.getContext("2d");
+  var eyebrow=el("eyebrow-txt"),mainEl=el("main"),subEl=el("sub"),stepsEl=el("steps"),prog=el("prog"),progFill=prog.querySelector(".fill");
+  var ambient=el("ambient"),disc=el("disc"),ring=el("ring"),ringFg=el("ring-fg"),ringTxt=el("ring-txt");
+  var state="idle",accent=STATE.idle.a.slice(),dispAcc=STATE.idle.a.slice(),glowCol=STATE.idle.a.slice();
+  var lip=0,lipD=0,t=0,last=performance.now();
+  var mode="voice",timerEnd=0,timerTotal=0,timerLabel="";
+  // mascot state
+  var lookX=0,lookY=0,tgtLX=0,tgtLY=0,nextSac=0;
+  var blink=1,nextBlink=1.4,bphase=0;
+  var happy=0,waveT=0,bob=0,bobV=0;
+
+  function rgb(c){return "rgb("+(c[0]|0)+","+(c[1]|0)+","+(c[2]|0)+")";}
+  function rgba(c,a){return "rgba("+(c[0]|0)+","+(c[1]|0)+","+(c[2]|0)+","+a+")";}
+  function mix(a,b,p){return[a[0]+(b[0]-a[0])*p,a[1]+(b[1]-a[1])*p,a[2]+(b[2]-a[2])*p];}
+  function lerp(a,b,p){return a+(b-a)*p;}
+  function setAccent(c){accent=c.slice();document.documentElement.style.setProperty("--accent",rgb(c));}
+
+  function baseAura(){var h=new Date().getHours();
+    if(h>=6&&h<17)return[0x4a,0x70,0xb0];if(h>=17&&h<20)return[0xb0,0x6a,0x4a];return[0x5a,0x4e,0xa0];}
+  function applyAura(){dock.style.setProperty("--aura",rgba(glowCol,0.12));}
+
+  function rrect(c,x,y,w,h,r){r=Math.min(r,w/2,h/2);c.beginPath();c.moveTo(x+r,y);
+    c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath();}
+
+  function drawMascot(dt){
+    var W=cvs.width,H=cvs.height,cx=W/2,cy=H/2;mx.clearRect(0,0,W,H);
+    dispAcc=mix(dispAcc,accent,1-Math.pow(0.002,dt));
+    var gc=(mode==="confirm")?[0xf0,0xb2,0x4d]:((happy>0.5)?[0x5f,0xd3,0xa6]:dispAcc);
+    glowCol=mix(glowCol,gc,1-Math.pow(0.004,dt));
+
+    // bob (spring) + voice bounce
+    bobV += (-bob*60 - bobV*8)*dt; bob += bobV*dt;
+    var voiceB=(state==="speaking")?lipD*6:(state==="listening"?Math.sin(t*6)*2:0);
+    var by=cy + bob + Math.sin(t*1.6)*2 - voiceB;
+
+    // glow halo
+    var g=mx.createRadialGradient(cx,by,8,cx,by,52);
+    g.addColorStop(0,rgba(glowCol,0.55));g.addColorStop(1,rgba(glowCol,0));
+    mx.fillStyle=g;mx.beginPath();mx.arc(cx,by,52,0,Math.PI*2);mx.fill();
+
+    // body squircle (white)
+    var bw=70,bh=64;
+    mx.save();mx.shadowColor=rgba(glowCol,0.5);mx.shadowBlur=14;
+    rrect(mx,cx-bw/2,by-bh/2,bw,bh,27);mx.fillStyle="#f6f7f9";mx.fill();mx.restore();
+
+    // waving nub arm (launch)
+    if(waveT>0){waveT-=dt;var sw=Math.sin((1-waveT/0.9)*Math.PI*6)*0.5;
+      mx.save();mx.translate(cx+bw/2-2,by-bh/2+10);mx.rotate(0.5+sw);
+      rrect(mx,0,-7,16,14,7);mx.fillStyle="#f6f7f9";mx.fill();mx.restore();}
+
+    // status dot
+    mx.beginPath();mx.arc(cx+bw/2-9,by-bh/2+5,6,0,Math.PI*2);
+    mx.fillStyle=rgb(glowCol);mx.shadowColor=rgba(glowCol,0.9);mx.shadowBlur=8;mx.fill();mx.shadowBlur=0;
+
+    // eyes
+    var ex=13,ey=by+2+lookY*4,elx=cx-ex+lookX*5,erx=cx+ex+lookX*5;
+    mx.fillStyle="#1b1d24";mx.strokeStyle="#1b1d24";mx.lineWidth=4.2;mx.lineCap="round";
+    var open=blink;
+    if(happy>0.5){ // ^‿^
+      mx.beginPath();mx.moveTo(elx-6,ey+1);mx.quadraticCurveTo(elx,ey-7,elx+6,ey+1);mx.stroke();
+      mx.beginPath();mx.moveTo(erx-6,ey+1);mx.quadraticCurveTo(erx,ey-7,erx+6,ey+1);mx.stroke();
+    } else if(open<0.25){ // blink dash
+      mx.beginPath();mx.moveTo(elx-5,ey);mx.lineTo(elx+5,ey);mx.stroke();
+      mx.beginPath();mx.moveTo(erx-5,ey);mx.lineTo(erx+5,ey);mx.stroke();
+    } else {
+      var r=5.4*open;mx.beginPath();mx.ellipse(elx,ey,5.4,Math.max(1.4,r),0,0,Math.PI*2);mx.fill();
+      mx.beginPath();mx.ellipse(erx,ey,5.4,Math.max(1.4,r),0,0,Math.PI*2);mx.fill();
+    }
+  }
+
+  function tick(now){
+    var dt=Math.min(0.05,(now-last)/1000);last=now;t+=dt;
+    lipD=lerp(lipD,lip,0.28);
+    if(happy>0)happy=Math.max(0,happy-dt*0.15);
+    // blink
+    nextBlink-=dt;if(nextBlink<=0&&bphase===0)bphase=1;
+    if(bphase===1){blink-=dt*16;if(blink<=0){blink=0;bphase=2;}}
+    else if(bphase===2){blink+=dt*12;if(blink>=1){blink=1;bphase=0;nextBlink=1.6+Math.random()*3.5;}}
+    // saccade
+    nextSac-=dt;if(nextSac<=0){tgtLX=(Math.random()-0.5)*1.2;tgtLY=(Math.random()-0.5)*0.8;nextSac=0.8+Math.random()*2.5;}
+    lookX=lerp(lookX,tgtLX,1-Math.pow(0.001,dt));lookY=lerp(lookY,tgtLY,1-Math.pow(0.001,dt));
+    drawMascot(dt);
+    // timer ring
+    if(mode==="timer"&&timerTotal>0){var rem=Math.max(0,(timerEnd-Date.now())/1000),fr=rem/timerTotal;
+      ringFg.style.strokeDashoffset=(144.5*(1-fr)).toFixed(1);ringTxt.textContent=fmt(rem);
+      if(rem<=0){mode="voice";showAmbient();pushNudge("⏰","Timer done!",timerLabel||"Samay poora");}}
+    requestAnimationFrame(tick);
+  }
+  function fmt(s){s=Math.ceil(s);var m=Math.floor(s/60),ss=s%60;return m>0?(m+":"+(ss<10?"0":"")+ss):(""+ss);}
+  requestAnimationFrame(tick);applyAura();setAccent(accent);setInterval(applyAura,30000);
+
+  function showAmbient(){ambient.style.display="flex";disc.style.display="none";ring.style.display="none";}
+  function hideAmbient(){ambient.style.display="none";}
+  function hideSteps(){stepsEl.style.display="none";mainEl.style.display="";}
+
+  // ===== API =====
+  window.setAvatarState=function(s){if(!STATE[s])return;state=s;setAccent(STATE[s].a);
+    if(mode==="voice"){eyebrow.textContent=STATE[s].l;hideSteps();
+      if(s==="idle"){mainEl.className="";mainEl.textContent="Namaste! Kuch bhi poochho";subEl.textContent='Mic pe click karo ya "Shweta" bolo';showAmbient();}
+      if(s==="listening"){mainEl.className="";mainEl.textContent="Sun rahi hoon…";subEl.textContent="";}
+      if(s==="thinking"){mainEl.innerHTML='<span class="dots"><span></span><span></span><span></span></span>';subEl.textContent="";}}
+    if(s==="idle")lip=0;};
+  window.setLipSync=function(v){lip=Math.max(0,Math.min(1,v));};
+  window.setEmotion=function(e,i){var tn=EMO[e];if(tn&&(e==="happy"||e==="joy"||e==="fun"||e==="playful"))happy=1;
+    if(e==="surprised")bobV=-30;};
+  window.setStatusText=function(txt){if(txt&&txt.length)showReply(txt);};
+  window.showChatBubble=function(txt){if(txt&&txt.length)showReply(txt);};
+  window.showTypingBubble=function(){mode="voice";eyebrow.textContent="WORKING";hideSteps();
+    mainEl.innerHTML='<span class="dots"><span></span><span></span><span></span></span>';subEl.textContent="";};
+  window.hideChatBubble=function(){};
+
+  function showReply(txt){mode="voice";hideSteps();mainEl.className="";mainEl.textContent=txt;
+    eyebrow.textContent="SHWETA";subEl.textContent="";subEl.className="";prog.style.display="none";showAmbient();lastCur=null;}
+
+  window.setNowPlaying=function(title,artist,c1,c2){mode="music";eyebrow.textContent="♪ NOW PLAYING";hideSteps();
+    mainEl.className="";mainEl.textContent=title||"Unknown";subEl.textContent=artist||"";prog.style.display="none";
+    hideAmbient();disc.style.display="block";ring.style.display="none";
+    if(c1)disc.style.setProperty("--c1",c1);if(c2)disc.style.setProperty("--c2",c2);happy=1;};
+  var lastCur=null;
+  window.setLyric=function(done,cur,rest){
+    mode="music";cur=cur||"";
+    if(cur===lastCur){
+      // same line — re-assert only if something wiped it; never re-animate
+      if(mainEl.textContent!==cur){mainEl.className="lyric";mainEl.textContent=cur;}
+      subEl.textContent=rest||"";subEl.className="upnext";return;
+    }
+    lastCur=cur;
+    mainEl.className="lyric";mainEl.textContent=cur;
+    mainEl.classList.remove("anim");void mainEl.offsetWidth;mainEl.classList.add("anim"); // Apple-style fade-in
+    subEl.textContent=rest||"";subEl.className="upnext";};
+  window.clearNowPlaying=function(){if(mode==="music"){mode="voice";showReply("Ready jab bhi bulao");}};
+
+  window.startTimer=function(label,seconds){mode="timer";timerTotal=seconds;timerEnd=Date.now()+seconds*1000;timerLabel=label||"Timer";
+    eyebrow.textContent="⏱ "+(label||"TIMER").toUpperCase();hideSteps();mainEl.className="";mainEl.textContent="Timer chal raha hai";
+    subEl.textContent=fmt(seconds)+" baaki";hideAmbient();ring.style.display="block";disc.style.display="none";prog.style.display="none";};
+  window.stopTimer=function(){if(mode==="timer"){mode="voice";showReply("Timer band kar diya");}};
+
+  var KIND={search:["🔎","SEARCHING"],order:["🍔","ORDERING"],flight:["✈️","FINDING FLIGHTS"],
+    screen:["👁️","READING SCREEN"],browser:["🌐","BROWSING"],think:["⚙️","WORKING"]};
+  window.setActivity=function(kind,label,progress){mode="activity";var k=KIND[kind]||KIND.think;
+    setAccent(STATE.thinking.a);eyebrow.textContent=k[0]+" "+k[1];hideSteps();mainEl.className="";mainEl.textContent=label||"Kaam chal raha hai…";
+    subEl.textContent="";hideAmbient();prog.style.display="block";
+    if(progress==null||progress<0){prog.classList.add("indet");progFill.style.width="40%";}
+    else{prog.classList.remove("indet");progFill.style.width=Math.max(5,Math.min(100,progress))+"%";}};
+  // step ticker: steps = [{t:"text", s:"done"|"now"|"wait"}]
+  window.setSteps=function(kind,steps){mode="activity";var k=KIND[kind]||KIND.think;setAccent(STATE.thinking.a);
+    eyebrow.textContent=k[0]+" "+k[1];hideAmbient();prog.style.display="none";
+    mainEl.style.display="none";stepsEl.style.display="flex";stepsEl.innerHTML="";subEl.textContent="";
+    (steps||[]).slice(-3).forEach(function(s){var d=document.createElement("div");d.className="st "+(s.s||"");
+      d.innerHTML='<span class="k">'+(s.s==="done"?"✓":(s.s==="now"?"▸":"·"))+'</span>'+s.t;stepsEl.appendChild(d);});};
+  window.clearActivity=function(){if(mode==="activity"){mode="voice";prog.style.display="none";hideSteps();happy=1;showReply("Ho gaya ✓");}};
+
+  // nudge renders INSIDE the dock (amber alert in the content area), never a
+  // separate floating pill — then reverts to idle after a few seconds.
+  var nTimer=null;
+  window.pushNudge=function(icon,title,desc){
+    setAccent([0xf0,0xb2,0x4d]);hideAmbient();hideSteps();
+    disc.style.display="none";ring.style.display="none";prog.style.display="none";mode="voice";
+    mainEl.className="";eyebrow.textContent=(icon||"🔔")+"  ALERT";
+    mainEl.textContent=title||"";subEl.textContent=desc||"";happy=0;
+    if(nTimer)clearTimeout(nTimer);nTimer=setTimeout(function(){window.setAvatarState("idle");},5000);};
+
+  // approve card
+  var confirmEl=el("confirm");
+  window.askConfirm=function(title,sub){mode="confirm";el("c-title").textContent=title||"Confirm karun?";
+    el("c-sub").textContent=sub||"";confirmEl.classList.add("show");};
+  function answerConfirm(ans){confirmEl.classList.remove("show");mode="voice";
+    document.title="CHAT:"+ans;setTimeout(function(){document.title="Shweta";},100);}
+  el("c-yes").addEventListener("click",function(e){e.stopPropagation();answerConfirm("haan");});
+  el("c-no").addEventListener("click",function(e){e.stopPropagation();answerConfirm("nahi");});
+
+  window.setVitals=function(timeStr,batt,weather){if(batt!=null)el("chip-batt").textContent="🔋 "+batt;
+    if(weather!=null)el("chip-weather").textContent=weather;};
+  function tickClock(){var d=new Date();var h=d.getHours(),m=d.getMinutes();var ap=h<12?"AM":"PM";var hh=h%12||12;
+    el("clock").innerHTML=hh+":"+(m<10?"0":"")+m+'<span class="ap">'+ap+'</span>';
+    var days=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"],mon=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    el("date").textContent=days[d.getDay()]+", "+d.getDate()+" "+mon[d.getMonth()];}
+  tickClock();setInterval(tickClock,10000);
+
+  window.setReactionAnimation=function(){};window.setMicroExpression=function(){};
+  window.triggerIdleAnimation=function(){};window.changeStyle=function(){};
+  window.playLaunchGreeting=function(){waveT=0.9;happy=1;bobV=-24;};
+
+  // mouse: eyes track cursor across the dock
+  document.addEventListener("mousemove",function(e){if(drag)return;
+    var r=cvs.getBoundingClientRect();var mcx=r.left+r.width/2,mcy=r.top+r.height/2;
+    tgtLX=Math.max(-1.4,Math.min(1.4,(e.clientX-mcx)/120));tgtLY=Math.max(-1,Math.min(1,(e.clientY-mcy)/80));nextSac=1.2;});
+
+  // drag + click=mic + poke
+  var drag=false,moved=false,dx=0,dy=0;
+  document.addEventListener("mousedown",function(e){if(e.target.closest("#typebox")||e.target.id==="typebtn"||e.target.closest("#confirm"))return;
+    drag=true;moved=false;dx=e.screenX-window.screenX;dy=e.screenY-window.screenY;});
+  document.addEventListener("mousemove",function(e){if(drag){moved=true;document.title="DRAG:"+(e.screenX-dx)+":"+(e.screenY-dy);}});
+  document.addEventListener("mouseup",function(e){if(drag){drag=false;
+    if(!moved){if(e.target.id==="mascot"){bobV=-26;document.title="MIC_CLICK";setTimeout(function(){document.title="Shweta";},100);}}
+    else{document.title="Shweta";}}});
+
+  var typebox=el("typebox"),typein=el("typein");
+  el("typebtn").addEventListener("click",function(e){e.stopPropagation();typebox.style.display="flex";typein.focus();});
+  typein.addEventListener("keydown",function(e){
+    if(e.key==="Enter"&&typein.value.trim()){document.title="CHAT:"+typein.value.trim();
+      setTimeout(function(){document.title="Shweta";},100);typein.value="";typebox.style.display="none";}
+    else if(e.key==="Escape"){typein.value="";typebox.style.display="none";}});
+  typein.addEventListener("blur",function(){setTimeout(function(){typebox.style.display="none";},150);});
+
+  // one-time intro per session
+  var showcase=[
+    function(){window.playLaunchGreeting();window.setAvatarState("speaking");window.setEmotion("happy",0.9);window.setStatusText("Hi! Main Shweta 👇");},
+    function(){window.setNowPlaying("Kesariya","Arijit Singh","#f5a623","#d0021b");},
+    function(){window.setLyric("Kesariya tera ","ishq hai ","piya");},
+    function(){window.setSteps("flight",[{t:"Google Flights khola",s:"done"},{t:"Mumbai → Goa search",s:"done"},{t:"4 flights mili, ₹3,240",s:"now"}]);},
+    function(){window.askConfirm("Swiggy pe Biryani order karun?","₹320 · cart ready");},
+    function(){el("confirm").classList.remove("show");window.startTimer("Chai",180);},
+    function(){window.stopTimer();window.setEmotion("happy",1);window.setAvatarState("idle");}
+  ];
+  function runShowcase(loop){var si=0;var step=function(){showcase[si%showcase.length]();si++;
+    if(loop||si<showcase.length)setTimeout(step,2500);};step();}
+  // Start clean at idle — features (music, timer, steps, etc.) only appear on
+  // REAL use, never a fake auto-demo. Add ?demo=1 to the URL to preview them.
+  if(location.search.indexOf("demo=1")>=0){runShowcase(true);}
+  else{window.playLaunchGreeting();}
+})();
+</script>
+</body>
+</html>

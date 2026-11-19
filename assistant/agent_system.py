@@ -8,6 +8,7 @@ response shape consumed by ``main.py``.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import logging
 import os
@@ -23,6 +24,15 @@ from assistant.ai_brain import KNOWN_ACTIONS
 from assistant.skills.personality import MemoryStore
 
 logger = logging.getLogger(__name__)
+
+# --- Latency tuning ---------------------------------------------------------
+# Hard cap on every LLM call so one slow/hung provider can never freeze the
+# whole reply (the OpenAI SDK default is 600s). Replies are 1-2 sentences, so a
+# small token budget also speeds generation. Fast providers are raced in
+# parallel (first valid wins); paid/slow ones stay as a sequential fallback.
+LLM_TIMEOUT = 10.0         # ceiling per provider call (Gemini rejects <10s deadlines)
+MAX_TOKENS = 180           # 1-2 sentence JSON reply needs far less than 420
+RACE_PROVIDERS = ("gemini_hub", "groq")   # free + fast → race these together
 
 
 AGENT_INSTRUCTIONS = {
@@ -115,6 +125,9 @@ class MultiAgentBrain:
         self._user_context = ""
         self.memory = MemoryStore()
         self._providers: List[tuple[str, Any, str]] = []
+        # name -> unix time until which the provider is skipped (set when it
+        # returns 429/quota-exhausted, so a dead provider stops wasting a slot).
+        self._cooldown: Dict[str, float] = {}
         self._build_providers()
         self._actions = sorted(set(KNOWN_ACTIONS) | {
             "remember_user_info", "react_to_screen", "brightness_up",
@@ -156,7 +169,7 @@ class MultiAgentBrain:
         if groq_key:
             self._providers.append((
                 "groq", Groq(api_key=groq_key, max_retries=0),
-                os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+                os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
             ))
         if github_key:
             self._providers.append((
@@ -263,6 +276,49 @@ class MultiAgentBrain:
             return self._result("get_weather", {"city": DEFAULT_CITY}, "Mausam check karti hoon.", "think", agent)
         if "screenshot" in v or "screen shot" in v or "स्क्रीनशॉट" in v or "स्क्रीन शॉट" in v:
             return self._result("take_screenshot", {}, "Screenshot le rahi hoon.", "neutral", agent)
+
+        # --- Volume (system) — deterministic, skip the LLM ---
+        if any(w in v for w in ("volume mute", "mute kar", "awaaz band", "awaz band",
+                                "आवाज़ बंद", "म्यूट", "mute karo")):
+            return self._result("volume_mute", {}, "Mute kar diya.", "neutral", agent)
+        if any(w in v for w in ("volume bada", "volume badha", "awaz bada", "awaaz bada",
+                                "awaz badha", "sound bada", "volume up", "volume tez", "awaz tez",
+                                "आवाज़ बढ़ा", "वॉल्यूम बढ़ा", "आवाज़ तेज़")):
+            return self._result("volume_up", {"steps": 3}, "Volume badha rahi hoon.", "neutral", agent)
+        if any(w in v for w in ("volume kam", "awaz kam", "awaaz kam", "sound kam",
+                                "volume down", "volume ghata", "awaz dhimi",
+                                "आवाज़ कम", "वॉल्यूम कम", "आवाज़ धीमी")):
+            return self._result("volume_down", {"steps": 3}, "Volume kam kar rahi hoon.", "neutral", agent)
+
+        # --- Lock screen ---
+        if ("lock" in v or "लॉक" in v) and any(w in v for w in (
+                "screen", "pc", "laptop", "computer", "स्क्रीन", "पीसी", "लैपटॉप")):
+            return self._result("lock_screen", {}, "Screen lock kar rahi hoon.", "neutral", agent)
+
+        # --- Open YouTube (plain, not "play X on youtube") ---
+        if "youtube" in v and any(w in v for w in ("open", "kholo", "khol", "खोल")) \
+                and not any(w in v for w in ("play", "bajao", "lagao", "chala", "गाना", "बजा")):
+            return self._result("open_youtube", {}, "YouTube khol rahi hoon.", "happy", agent)
+
+        # --- Play a song/music (verb present → extract query locally) ---
+        # Skip for Devanagari input: the local cleanup mangles Devanagari song
+        # names (strips individual matra chars), so let the brain extract it.
+        if re.search(r'[ऀ-ॿ]', v):
+            return None
+        _play_verbs = ("gana bajao", "gaana bajao", "song bajao", "music bajao", "gana laga",
+                       "gaana laga", "gana chala", "gaana chala", "play karo", "play kar do",
+                       "bajao", "laga do", "chala do", "गाना बजा", "गाना चला", "गाना लगा",
+                       "बजाओ", "चला दो", "म्यूज़िक")
+        if any(w in v for w in _play_verbs):
+            query = re.sub(
+                r"\b(play|karo|kar\s*do|bajao|baja|lagao|laga\s*do|chala\s*do|chalao|"
+                r"gana|gaana|song|music|youtube|pe|par|mera|koi|ek|do|de|ka|ki|ke)\b",
+                "", v, flags=re.I,
+            )
+            query = re.sub(r"[गानाबजाओचलालगादोम्यूज़िक\s]+", " ", query).strip(" .,-|")
+            return self._result("spotify_play_song", {"query": query or "Hindi songs"},
+                                "Gaana laga rahi hoon.", "happy", agent)
+
         return None
 
     def _offline(self, text: str, agent: str) -> Dict[str, Any]:
@@ -276,9 +332,9 @@ class MultiAgentBrain:
             return self._result("get_weather", {"city": DEFAULT_CITY}, "Mausam check karti hoon.", "think", agent)
         if "screenshot" in value or "screen shot" in value:
             return self._result("take_screenshot", {}, "Screenshot le rahi hoon.", "neutral", agent)
-        if any(word in value for word in ("gana", "song", "music", "youtube")):
-            query = re.sub(r"\b(play|bajao|lagao|gana|song|music|youtube|par)\b", "", value).strip()
-            return self._result("play_youtube", {"query": query or "Hindi music"}, "Music laga rahi hoon.", "happy", agent)
+        if any(word in value for word in ("gana", "song", "music", "spotify", "youtube")):
+            query = re.sub(r"\b(play|bajao|lagao|gana|song|music|spotify|youtube|par)\b", "", value).strip()
+            return self._result("spotify_play_song", {"query": query or "Hindi music"}, "Music laga rahi hoon.", "happy", agent)
         if "yaad rakh" in value or "remember" in value:
             return self._result("remember_user_info", {"info": text}, "Haan, yaad rakh liya.", "happy", "memory")
         return self._result("none", {}, "Haan bol, main sun rahi hoon.", "relaxed", "friend")
@@ -388,7 +444,12 @@ class MultiAgentBrain:
         try:
             from google import genai
             from google.genai import types
-            client = genai.Client(api_key=api_key)
+            # http timeout is in milliseconds; fail fast so the race can move on.
+            client = genai.Client(
+                api_key=api_key,
+                # Gemini rejects deadlines under 10s, so clamp to the 10s minimum.
+                http_options=types.HttpOptions(timeout=max(10000, int(LLM_TIMEOUT * 1000))),
+            )
             msgs = []
             for m in history:
                 role = "user" if m["role"] == "user" else "model"
@@ -399,7 +460,7 @@ class MultiAgentBrain:
                 config=types.GenerateContentConfig(
                     system_instruction=system,
                     temperature=0.7,
-                    max_output_tokens=420,
+                    max_output_tokens=MAX_TOKENS,
                 ),
             )
             return resp.text.strip()
@@ -437,51 +498,119 @@ class MultiAgentBrain:
             + self._context(agent)
         )
         started = time.time()
-        last_error: Optional[Exception] = None
 
-        for provider_name, client, model in self._providers:
-            try:
-                strict_messages = [{"role": "system", "content": system}] + self.conversation_history
+        # Skip providers that are cooling down (e.g. Gemini after a daily-quota
+        # 429) so a dead provider never wastes a race slot.
+        now = time.time()
+        avail = [p for p in self._providers if self._cooldown.get(p[0], 0) <= now]
+        if not avail:  # everything cooling down — ignore cooldowns and try all
+            avail = list(self._providers)
 
-                # Gemini uses native SDK, not OpenAI-compatible
-                if provider_name == "gemini_hub":
-                    content = self._call_gemini_hub(client, model, system, self.conversation_history)
-                    result = self._from_content(content, agent)
-                else:
-                    response = client.chat.completions.create(
-                        model=model,
-                        messages=strict_messages,
-                        response_format={"type": "json_object"},
-                        temperature=0.7,
-                        max_tokens=420,
-                    )
-                    message = response.choices[0].message
-                    if message.tool_calls:
-                        call = message.tool_calls[0]
-                        try:
-                            args = json.loads(call.function.arguments or "{}")
-                        except json.JSONDecodeError:
-                            args = {}
-                        result = self._from_tool(call.function.name, args, agent)
-                    else:
-                        result = self._from_content(message.content or "", agent)
+        # Split into a race group (free + fast → run in parallel, first valid
+        # reply wins) and a sequential fallback (paid/slow providers, tried only
+        # if the race group produced nothing).
+        race = [p for p in avail if p[0] in RACE_PROVIDERS]
+        fallback = [p for p in avail if p[0] not in RACE_PROVIDERS]
 
-                self.conversation_history.append({"role": "assistant", "content": result["reply"]})
-                self.conversation_history = self.conversation_history[-8:]
-                logger.info(
-                    "[Agent Hub] %s/%s completed in %.2fs",
-                    agent, provider_name, time.time() - started,
-                )
-                return result
-            except Exception as exc:
-                last_error = exc
-                exc_str = str(exc)
-                if "503" in exc_str:
-                    logger.warning("[Agent Hub] %s overloaded (503), skipping", provider_name)
-                else:
-                    logger.warning("[Agent Hub] %s failed: %s", provider_name, exc)
+        result, who = self._race_providers(race, system, agent)
+        if result is None:
+            result, who = self._sequential_providers(fallback, system, agent)
 
-        logger.error("[Agent Hub] All providers failed: %s", last_error)
+        if result is not None:
+            self.conversation_history.append({"role": "assistant", "content": result["reply"]})
+            self.conversation_history = self.conversation_history[-8:]
+            logger.info("[Agent Hub] %s/%s completed in %.2fs", agent, who, time.time() - started)
+            return result
+
+        logger.error("[Agent Hub] All providers failed")
         response = self._offline(text, agent)
         self.conversation_history.append({"role": "assistant", "content": response["reply"]})
         return response
+
+    def _note_failure(self, name: str, exc: Exception) -> None:
+        """On a quota/rate-limit failure, cool the provider down for an hour so
+        it stops wasting a race slot the rest of the session."""
+        s = str(exc).lower()
+        if "429" in s or "resource_exhausted" in s or "quota" in s or "insufficient_quota" in s:
+            self._cooldown[name] = time.time() + 3600
+            logger.warning("[Agent Hub] %s quota-exhausted → cooling down 1h", name)
+
+    def _call_one(self, provider, system: str, agent: str) -> Dict[str, Any]:
+        """Call a single provider and normalize its reply. Raises on failure."""
+        provider_name, client, model = provider
+        if provider_name == "gemini_hub":
+            content = self._call_gemini_hub(client, model, system, self.conversation_history)
+            return self._from_content(content, agent)
+
+        strict_messages = [{"role": "system", "content": system}] + self.conversation_history
+        kwargs = dict(
+            model=model,
+            messages=strict_messages,
+            temperature=0.7,
+            max_tokens=MAX_TOKENS,
+            timeout=LLM_TIMEOUT,
+            response_format={"type": "json_object"},
+        )
+        try:
+            response = client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            # Some Groq models (gpt-oss-*) reject json_object with
+            # "json_validate_failed". Retry once without it — _from_content
+            # strips fences and salvages the JSON reliably.
+            if "json_validate" in str(exc).lower() or "response_format" in str(exc).lower():
+                kwargs.pop("response_format", None)
+                response = client.chat.completions.create(**kwargs)
+            else:
+                raise
+        message = response.choices[0].message
+        if message.tool_calls:
+            call = message.tool_calls[0]
+            try:
+                args = json.loads(call.function.arguments or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            return self._from_tool(call.function.name, args, agent)
+        return self._from_content(message.content or "", agent)
+
+    def _race_providers(self, providers, system: str, agent: str):
+        """Run the given providers in parallel; return (result, name) from the
+        first one that answers, or (None, '') if all fail/time out."""
+        if not providers:
+            return None, ""
+        if len(providers) == 1:
+            return self._sequential_providers(providers, system, agent)
+        # NOTE: do NOT use `with ThreadPoolExecutor(...)` — its __exit__ waits for
+        # every submitted future, so a slow loser would block us even after the
+        # winner replied. Shut down with wait=False so stragglers finish in the
+        # background and we return the instant the first valid reply lands.
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(providers))
+        futures = {pool.submit(self._call_one, p, system, agent): p[0] for p in providers}
+        result, who = None, ""
+        try:
+            for fut in concurrent.futures.as_completed(futures, timeout=LLM_TIMEOUT + 2):
+                name = futures[fut]
+                try:
+                    result, who = fut.result(), name
+                    break
+                except Exception as exc:
+                    logger.warning("[Agent Hub] %s failed: %s", name, exc)
+                    self._note_failure(name, exc)
+        except concurrent.futures.TimeoutError:
+            logger.warning("[Agent Hub] race timed out")
+        pool.shutdown(wait=False, cancel_futures=True)
+        return result, who
+
+    def _sequential_providers(self, providers, system: str, agent: str):
+        """Try providers one by one; return (result, name) from the first that
+        answers, or (None, '')."""
+        for provider in providers:
+            name = provider[0]
+            try:
+                return self._call_one(provider, system, agent), name
+            except Exception as exc:
+                if "503" in str(exc):
+                    logger.warning("[Agent Hub] %s overloaded (503), skipping", name)
+                else:
+                    logger.warning("[Agent Hub] %s failed: %s", name, exc)
+                self._note_failure(name, exc)
+        return None, ""
