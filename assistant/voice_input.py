@@ -43,7 +43,7 @@ CHANNELS = 1
 CHUNK_MS = 30                    # 30ms chunks for VAD
 CHUNK_SAMPLES = 512              # Silero VAD needs minimum 512 samples at 16kHz
 VAD_THRESHOLD = 0.45             # Speech confidence threshold
-SILENCE_TIMEOUT = 0.7            # Stop after 0.7s silence (snappier, Alexa-like)
+SILENCE_TIMEOUT = 0.9            # Stop after 0.9s silence (captures full phrase, fewer cut words)
 MAX_RECORD_SEC = 12              # Hard cap
 MIN_SPEECH_SEC = 0.3             # Ignore blips < 300ms
 STT_TIMEOUT = 8                  # Google STT request timeout
@@ -52,7 +52,12 @@ VAD_LOAD_TIMEOUT = 10            # Timeout for loading VAD model
 
 # Google STT endpoint
 GOOGLE_STT_URL = "https://speech.googleapis.com/v1p1beta1/speech:recognize"
-GOOGLE_STT_KEY = "AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw"
+# Prefer a user-supplied key from the environment (.env: GOOGLE_STT_KEY). Falls
+# back to the well-known public Chromium Speech API key — shared/public, NOT a
+# personal billable credential, so it may be throttled. Set your own in .env for
+# reliability. (.env is loaded by config.load_dotenv() before this import.)
+_PUBLIC_CHROMIUM_STT_KEY = "AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw"
+GOOGLE_STT_KEY = os.environ.get("GOOGLE_STT_KEY", "").strip() or _PUBLIC_CHROMIUM_STT_KEY
 
 # --- Hinglish error messages (for TTS feedback) ---
 ERROR_MESSAGES = {
@@ -194,6 +199,72 @@ def _reduce_noise(audio_float, sr):
         return audio_float
 
 
+# --- Background-audio ducking (pycaw) ----------------------------------------
+# While Shweta is RECORDING, lower the system master volume so background music
+# / YouTube doesn't bleed into the mic. Restored the instant recording ends (she
+# hasn't started speaking yet, so ducking the master is safe). "bas meri awaaz".
+_DUCK_LEVEL = 0.10
+
+
+def _get_endpoint_volume():
+    try:
+        from pycaw.pycaw import AudioUtilities
+        return AudioUtilities.GetSpeakers().EndpointVolume
+    except Exception:
+        return None
+
+
+class _Ducker:
+    """Context manager: duck master volume during capture, restore after."""
+
+    def __init__(self):
+        self._ev = None
+        self._prev = None
+
+    def __enter__(self):
+        try:
+            ev = _get_endpoint_volume()
+            if ev is not None:
+                self._prev = ev.GetMasterVolumeLevelScalar()
+                # Only duck if audio is actually audible above the duck level.
+                if self._prev is not None and self._prev > _DUCK_LEVEL + 0.02:
+                    ev.SetMasterVolumeLevelScalar(_DUCK_LEVEL, None)
+                    self._ev = ev
+                    logger.debug("[Duck] %.2f → %.2f", self._prev, _DUCK_LEVEL)
+        except Exception as e:
+            logger.debug("[Duck] failed: %s", e)
+            self._ev = None
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if self._ev is not None and self._prev is not None:
+                self._ev.SetMasterVolumeLevelScalar(self._prev, None)
+                logger.debug("[Duck] restored → %.2f", self._prev)
+        except Exception:
+            pass
+        finally:
+            self._ev = None
+            self._prev = None
+        return False
+
+
+def _denoise_spectral(audio_float, sr):
+    """Spectral-gating denoise (noisereduce) — removes steady/non-steady
+    background (music/fan/hum) while preserving the voice. Optional dependency;
+    returns the input unchanged if unavailable or on error."""
+    try:
+        import noisereduce as nr
+        x = np.asarray(audio_float, dtype=np.float32)
+        if x.size < sr // 5:  # < 0.2s — not worth it
+            return audio_float
+        out = nr.reduce_noise(y=x, sr=sr, stationary=False, prop_decrease=0.85)
+        return np.asarray(out, dtype=np.float32)
+    except Exception as e:
+        logger.debug("[Denoise] skipped: %s", e)
+        return audio_float
+
+
 class VoiceInput:
     """Smart voice input with VAD-based recording. Thread-safe."""
 
@@ -296,7 +367,10 @@ class VoiceInput:
         self._is_listening = True
 
         try:
-            audio_chunks = self._record_with_vad(on_listening)
+            # Duck background audio (music/YouTube) while recording so it doesn't
+            # bleed into the mic and corrupt STT — restored as soon as capture ends.
+            with _Ducker():
+                audio_chunks = self._record_with_vad(on_listening)
 
             if audio_chunks is None:
                 self.last_error = ERROR_MESSAGES["no_speech"]
@@ -306,10 +380,13 @@ class VoiceInput:
             if on_processing:
                 on_processing()
 
-            # Convert float32 → int16 PCM bytes (with light noise suppression so
-            # mostly the user's voice — not background noise — reaches the STT)
+            # Convert float32 → int16 PCM bytes. Two-stage cleanup so mostly the
+            # user's voice — not background noise/music — reaches the STT:
+            #   1. _reduce_noise: high-pass + noise gate + normalize (fast, numpy)
+            #   2. _denoise_spectral: spectral gating (noisereduce) for residual
             audio_float = np.concatenate(audio_chunks)
             audio_float = _reduce_noise(audio_float, SAMPLE_RATE)
+            audio_float = _denoise_spectral(audio_float, SAMPLE_RATE)
             audio_int16 = (np.clip(audio_float, -1.0, 1.0) * 32767).astype(np.int16)
             pcm_bytes = audio_int16.tobytes()
 
@@ -521,7 +598,13 @@ class VoiceInput:
                     "model": "whisper-large-v3-turbo",
                     "response_format": "json",
                     "language": "hi",
-                    "prompt": "श्वेता से हिंदी और हिंग्लिश में बातचीत। जैसे: गाना चला दो, टाइम क्या हुआ है, न्यूज़ सुनाओ।",
+                    "prompt": (
+                        "श्वेता से हिंदी और हिंग्लिश में बातचीत और कमांड। उदाहरण: "
+                        "कसारिया गाना बजाओ, अरिजीत सिंह का गाना स्पॉटिफाई पे चला दो, "
+                        "कैलकुलेटर खोलो, नोटपैड खोलो, क्रोम बंद करो, स्पॉटिफाई खोलो, "
+                        "वीएस कोड खोलो, बैटरी कितनी है, रैम कितनी है, टाइम क्या हुआ है, "
+                        "मौसम बताओ, न्यूज़ सुनाओ, वॉल्यूम बढ़ा दो, स्क्रीन लॉक कर दो।"
+                    ),
                     "temperature": "0",
                 },
                 timeout=STT_TIMEOUT + 2,

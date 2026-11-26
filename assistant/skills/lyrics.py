@@ -36,13 +36,29 @@ def _parse_lrc(lrc: str) -> List[Tuple[float, str]]:
 
 
 def _clean_query(query: str) -> str:
-    """Strip play verbs so the search is just the song/artist."""
-    q = query.lower()
-    for w in ("play", "karo", "kar do", "bajao", "baja", "lagao", "laga do",
-              "chala do", "chalao", "gana", "gaana", "song", "music", "youtube",
-              "yt", "pe", "par", "mera", "koi", "sunao", "suna"):
+    """Reduce a messy play-command OR YouTube video title down to just the song.
+
+    Handles junk like "In Dino 4K Music Video - Life In A Metro | Pritam | Soham"
+    → "in dino life in a metro" so lrclib can actually match it."""
+    q = query
+    # drop bracketed junk: (Official Video), [HD], {Lyrical} ...
+    q = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", q)
+    # a pipe usually separates the title from a credits list — keep the title side
+    q = q.split("|")[0]
+    q = q.lower()
+    # common video-title / play-command junk words
+    junk = ("official", "video", "music", "lyrical", "lyrics", "lyric", "4k", "8k",
+            "hd", "hq", "full", "audio", "song", "songs", "mv", "remastered",
+            "remaster", "feat", "ft", "remix", "cover", "live", "version",
+            "t series", "t-series", "sony", "records", "entertainment", "india",
+            "play", "karo", "kar do", "bajao", "baja", "lagao", "laga do",
+            "chala do", "chalao", "gana", "gaana", "youtube", "yt", "pe", "par",
+            "mera", "koi", "sunao", "suna")
+    for w in junk:
         q = re.sub(r"\b" + re.escape(w) + r"\b", " ", q)
-    return re.sub(r"\s+", " ", q).strip() or query
+    q = re.sub(r"[-–—_]", " ", q)              # dashes/underscores → space
+    q = re.sub(r"\s+", " ", q).strip()
+    return q or query
 
 
 def fetch_synced_lyrics(query: str) -> Tuple[Optional[List[Tuple[float, str]]], Optional[str]]:

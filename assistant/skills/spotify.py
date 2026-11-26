@@ -333,10 +333,19 @@ def spotify_auto_play(query: str) -> Dict[str, str]:
             # click; the uncalibrated default double-clicks a track row.
             pyautogui.moveTo(x, y, duration=0.25)
             time.sleep(0.35)
-            # Double-click plays a song row (single-click only selects it). The
-            # calibrated spot is the song row the user pointed at, so double-click.
-            pyautogui.doubleClick(x, y)
-            logger.info(f"[Spotify] auto-play double-click at ({x},{y}) [calib={_has_play_calibration()}] for '{query}'")
+            # Click behaviour depends on WHAT was calibrated:
+            #  • A calibrated spot should be the TOP-RESULT's green play button,
+            #    which plays on a SINGLE click — double-clicking it would play then
+            #    immediately pause (toggle).
+            #  • The uncalibrated default points at a track ROW, which needs a
+            #    double-click (single click only selects it).
+            if _has_play_calibration():
+                pyautogui.click(x, y)
+                _kind = "single-click (calibrated)"
+            else:
+                pyautogui.doubleClick(x, y)
+                _kind = "double-click (default row)"
+            logger.info(f"[Spotify] auto-play {_kind} at ({x},{y}) for '{query}'")
             return {"status": "success", "message": f"Spotify pe {query} chala rahi hoon."}
         except Exception as e:
             logger.warning(f"[Spotify] auto-click failed: {e}")

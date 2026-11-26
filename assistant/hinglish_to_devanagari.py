@@ -298,12 +298,25 @@ WORD_MAP = {
     "yahin": "यहीं", "wahin": "वहीं", "kahin": "कहीं",
     "thodi": "थोड़ी", "thoda": "थोड़ा", "thode": "थोड़े",
     "khelte": "खेलते", "khelna": "खेलना", "khelo": "खेलो", "khel": "खेल",
+    # Common particles / words that were missing → were read with an English accent.
+    "se": "से", "ke": "के", "ka": "का", "ki": "की", "ko": "को", "ne": "ने",
+    "der": "देर", "mausam": "मौसम", "baahar": "बाहर", "bahar": "बाहर",
+    "dhoop": "धूप", "sau": "सौ", "bajane": "बजाने", "bajana": "बजाना",
+    "bajane": "बजाने", "dhoondh": "ढूंढ", "dhundh": "ढूंढ", "dhoondhna": "ढूंढना",
+    "dhoondhti": "ढूंढती", "sunao": "सुनाओ", "sunati": "सुनाती", "bata": "बता",
+    "andar": "अंदर", "upar": "ऊपर", "neeche": "नीचे", "paas": "पास",
+    "liye": "लिए", "chahiye": "चाहिए", "chahta": "चाहता", "chahti": "चाहती",
 }
 
 # ── Comprehensive English Vocabulary (MUST STAY LATIN) ───────────────────────
 # Murf hi-IN natively synthesizes English words with a natural Indian accent.
 # Acronyms (like PC, AI, OK) are mapped above to prevent letter-by-letter phonetic misreading.
 ENGLISH_WORDS = {
+    # Short conversational English not caught by suffix rules — keep Latin so the
+    # transliteration fallback doesn't mangle them (ओक, हेलप, नेवस ...).
+    "ok", "okay", "help", "news", "ready", "sorry", "please", "thanks", "thank",
+    "done", "sure", "cool", "nice", "busy", "link", "click", "start", "stop",
+    "hello", "hi", "bye", "yes", "no", "wait", "now", "app", "apps", "search",
     # Desktop, Apps & Windows System Terms
     "calculator", "notepad", "terminal", "system", "settings", "volume",
     "brightness", "screen", "screenshot", "display", "desktop", "window",
@@ -521,8 +534,11 @@ def to_devanagari(text: str) -> str:
         # 3. Known English/tech/system word → Latin
         elif _is_english_word(low):
             out.append(tok)
-        # 4. Unknown word → keep Latin (let Murf handle it natively)
-        #    DO NOT phonetically transliterate — causes garbled Arabic-sounding output
+        # 4. Unknown word → transliterate to Devanagari so unmapped HINDI words
+        #    aren't read with an English accent (the "Hindi ko English mein bolti
+        #    hai" bug). English words are already handled above (whitelist, suffix,
+        #    proper-noun capital), so what's left is overwhelmingly romanized Hindi.
+        #    _translit_word is syllable-based and gives natural hi-IN pronunciation.
         else:
-            out.append(tok)
+            out.append(_translit_word(low))
     return "".join(out)

@@ -20,6 +20,8 @@ MindBridge_Documentation.txt
 .gmail_token.json
 credentials.json
 activation_bundle.json
+license_private.key
+premium.json
 contacts.json
 notes.json
 user_memory.json

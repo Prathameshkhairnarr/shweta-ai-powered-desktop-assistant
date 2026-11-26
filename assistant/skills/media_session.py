@@ -43,6 +43,12 @@ async def _read(prefer: str = "spotify"):
         except Exception:
             continue
     if target is None:
+        # When a specific app was requested (e.g. "spotify") but it has no media
+        # session, DON'T fall back to whatever is current — that grabs an unrelated
+        # browser tab (e.g. a Google Drive video) and syncs lyrics to the wrong
+        # thing. Only use the current session for a generic request.
+        if prefer and prefer.lower() not in ("", "any", "current"):
+            return None
         target = mgr.get_current_session()
     if target is None:
         return None

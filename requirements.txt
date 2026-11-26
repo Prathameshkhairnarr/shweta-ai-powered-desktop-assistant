@@ -51,3 +51,10 @@ pydantic>=2.0
 pywinauto
 apscheduler
 pytesseract
+
+# Windows media session reader — real-time Spotify position for synced lyrics
+winsdk>=1.0.0b10
+
+# Noise suppression for voice input (bg music/YouTube bleed) + volume ducking
+noisereduce>=3.0.3
+pycaw>=20240210

@@ -803,7 +803,15 @@ class VoiceOutput:
         is_hindi = has_devanagari or bool(words & hinglish_markers)
 
         if has_devanagari:
-            return ("mr-IN" if is_marathi else "hi-IN"), False
+            # Mixed script (some Devanagari + romanized Hindi) is common from the
+            # LLM/STT, e.g. "Lubho ka gaana स्पॉटिफ़ाई pe play kar rahi hoon".
+            # Returning convert=False left the Roman Hindi parts to be read with an
+            # English accent (the "Hindi words English mein bolti hai" bug). So for
+            # Hindi, STILL transliterate — to_devanagari passes existing Devanagari
+            # through untouched and keeps genuine English words (apps/tech) in Latin.
+            if is_marathi:
+                return "mr-IN", False
+            return "hi-IN", True
         elif is_marathi:
             return "mr-IN", False
         elif is_hindi:

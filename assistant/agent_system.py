@@ -300,6 +300,42 @@ class MultiAgentBrain:
                 and not any(w in v for w in ("play", "bajao", "lagao", "chala", "गाना", "बजा")):
             return self._result("open_youtube", {}, "YouTube khol rahi hoon.", "happy", agent)
 
+        # --- Open a known app (deterministic — needs an open verb) ---
+        _open_verb = any(w in v for w in (
+            "kholo", "khol do", "khol de", "khol", "open", "launch", "chalu", "start",
+            "खोल", "चालू", "शुरू"))
+        if _open_verb:
+            if "notepad" in v or "नोटपैड" in v:
+                return self._result("open_notepad", {}, "Notepad khol rahi hoon.", "neutral", agent)
+            if "calculator" in v or "calc" in v or "कैलकुलेटर" in v:
+                return self._result("open_calculator", {}, "Calculator khol rahi hoon.", "neutral", agent)
+            if "command prompt" in v or "terminal" in v or "cmd" in v or "टर्मिनल" in v:
+                return self._result("open_terminal", {}, "Terminal khol rahi hoon.", "neutral", agent)
+            if "vscode" in v or "vs code" in v or ("code" in v and "vs" in v) or "वीएस कोड" in v:
+                return self._result("open_vscode", {}, "VS Code khol rahi hoon.", "neutral", agent)
+            if "spotify" in v or "स्पॉटिफ" in v:
+                return self._result("open_spotify", {}, "Spotify khol rahi hoon.", "happy", agent)
+            if "file manager" in v or "file explorer" in v or "explorer" in v or "फाइल मैनेजर" in v:
+                return self._result("open_file_manager", {}, "File manager khol rahi hoon.", "neutral", agent)
+
+        # --- System info / vitals (deterministic queries) ---
+        _wordset = set(re.findall(r'[a-z]+', v))
+        if len(words) <= 6:
+            if "battery" in v or "बैटरी" in v:
+                return self._result("get_battery", {}, "Battery status dekh rahi hoon.", "neutral", agent)
+            # "ram" collides with the greeting "Ram Ram" — gate it on a vitals cue.
+            _ram_cue = any(w in v for w in ("usage", "memory", "kitni", "kitna", "free",
+                                            "khali", "khaali", "percent", "%", "batao", "status",
+                                            "कितनी", "कितना", "खाली"))
+            if "memory" in _wordset or "रैम" in v or ("ram" in _wordset and _ram_cue):
+                return self._result("get_ram_usage", {}, "RAM usage dekh rahi hoon.", "neutral", agent)
+            if "storage" in v or "disk" in v or "स्टोरेज" in v:
+                return self._result("get_storage", {}, "Storage dekh rahi hoon.", "neutral", agent)
+            if "cpu" in _wordset or "processor" in v or "सीपीयू" in v:
+                return self._result("get_cpu_usage", {}, "CPU usage dekh rahi hoon.", "neutral", agent)
+            if "wifi" in v or "wi-fi" in v or "वाईफाई" in v or "वाई-फाई" in v:
+                return self._result("get_wifi_status", {}, "WiFi status dekh rahi hoon.", "neutral", agent)
+
         # --- Play a song/music (verb present → extract query locally) ---
         # Skip for Devanagari input: the local cleanup mangles Devanagari song
         # names (strips individual matra chars), so let the brain extract it.
