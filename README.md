@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-0078D6?style=for-the-badge&logo=windows&logoColor=white" />
   <img src="https://img.shields.io/badge/UI-PyQt5%20%2B%20VRM%20Avatar-41CD52?style=for-the-badge&logo=qt&logoColor=white" />
   <img src="https://img.shields.io/badge/Voice-Hinglish%20%F0%9F%97%A3%EF%B8%8F-FF6B6B?style=for-the-badge" />
-  <img src="https://img.shields.io/badge/License-Personal%20%26%20Educational-success?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/License-All%20Rights%20Reserved-important?style=for-the-badge" />
 </p>
 
 <!-- ░░ REPO STAT BADGES ░░ -->
@@ -391,3 +391,12 @@ Pull requests welcome! Fork → branch → PR. For big changes, open an issue fi
 
 <!-- ░░ ANIMATED FOOTER ░░ -->
 <img width="100%" src="https://capsule-render.vercel.app/api?type=waving&color=0:00FFA3,50:00C9FF,100:7F00FF&height=140&section=footer" />
+
+
+---
+
+## License
+
+Copyright © 2026 Prathamesh Ravindra Khairnar. All rights reserved.
+
+This project is publicly visible for viewing and evaluation only. No permission is granted to copy, modify, distribute, or use it commercially without prior written permission. See [LICENSE](LICENSE) for details.
