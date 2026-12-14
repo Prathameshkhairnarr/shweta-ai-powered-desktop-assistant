@@ -43,7 +43,7 @@ CHANNELS = 1
 CHUNK_MS = 30                    # 30ms chunks for VAD
 CHUNK_SAMPLES = 512              # Silero VAD needs minimum 512 samples at 16kHz
 VAD_THRESHOLD = 0.45             # Speech confidence threshold
-SILENCE_TIMEOUT = 1.2            # Stop after 1.2s silence
+SILENCE_TIMEOUT = 0.6            # User-selected faster speech endpoint
 MAX_RECORD_SEC = 12              # Hard cap
 MIN_SPEECH_SEC = 0.3             # Ignore blips < 300ms
 STT_TIMEOUT = 8                  # Google STT request timeout
@@ -52,7 +52,8 @@ VAD_LOAD_TIMEOUT = 10            # Timeout for loading VAD model
 
 # Google STT endpoint
 GOOGLE_STT_URL = "https://speech.googleapis.com/v1p1beta1/speech:recognize"
-GOOGLE_STT_KEY = "AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw"
+# Optional developer-mode fallback. Credentials belong only in the environment.
+GOOGLE_STT_KEY = os.environ.get("GOOGLE_STT_KEY", "").strip()
 
 # --- Hinglish error messages (for TTS feedback) ---
 ERROR_MESSAGES = {
@@ -90,12 +91,17 @@ def _load_vad() -> bool:
         load_start = time.time()
 
         try:
-            model, utils = torch.hub.load(
-                repo_or_dir='snakers4/silero-vad',
-                model='silero_vad',
-                force_reload=False,
-                trust_repo=True
-            )
+            if os.getenv("SHWETA_BETA_MODE") == "1":
+                from config import RESOURCE_ROOT
+                model = torch.jit.load(str(RESOURCE_ROOT / "beta_assets" / "silero_vad.jit"), map_location="cpu")
+                model.eval()
+            else:
+                model, utils = torch.hub.load(
+                    repo_or_dir='snakers4/silero-vad',
+                    model='silero_vad',
+                    force_reload=False,
+                    trust_repo=True
+                )
 
             elapsed = time.time() - load_start
             if elapsed > VAD_LOAD_TIMEOUT:
@@ -194,6 +200,77 @@ def _reduce_noise(audio_float, sr):
         return audio_float
 
 
+# --- Background-audio ducking (pycaw) ----------------------------------------
+# While Shweta is RECORDING, lower the system master volume so background music
+# / YouTube doesn't bleed into the mic. Restored the instant recording ends (she
+# hasn't started speaking yet, so ducking the master is safe). "bas meri awaaz".
+_DUCK_LEVEL = 0.10
+
+
+def _get_endpoint_volume():
+    try:
+        from pycaw.pycaw import AudioUtilities
+        return AudioUtilities.GetSpeakers().EndpointVolume
+    except Exception:
+        return None
+
+
+class _Ducker:
+    """Context manager: duck master volume during capture, restore after."""
+
+    def __init__(self):
+        self._ev = None
+        self._prev = None
+
+    def __enter__(self):
+        try:
+            ev = _get_endpoint_volume()
+            if ev is not None:
+                self._prev = ev.GetMasterVolumeLevelScalar()
+                # Only duck if audio is actually audible above the duck level.
+                if self._prev is not None and self._prev > _DUCK_LEVEL + 0.02:
+                    ev.SetMasterVolumeLevelScalar(_DUCK_LEVEL, None)
+                    self._ev = ev
+                    logger.debug("[Duck] %.2f → %.2f", self._prev, _DUCK_LEVEL)
+        except Exception as e:
+            logger.debug("[Duck] failed: %s", e)
+            self._ev = None
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if self._ev is not None and self._prev is not None:
+                self._ev.SetMasterVolumeLevelScalar(self._prev, None)
+                logger.debug("[Duck] restored → %.2f", self._prev)
+        except Exception:
+            pass
+        finally:
+            self._ev = None
+            self._prev = None
+        return False
+
+
+def _denoise_spectral(audio_float, sr):
+    """Spectral-gating denoise (noisereduce) — removes steady/non-steady
+    background (music/fan/hum) while preserving the voice. Optional dependency;
+    returns the input unchanged if unavailable or on error."""
+    try:
+        import noisereduce as nr
+        x = np.asarray(audio_float, dtype=np.float32)
+        if x.size < sr // 5:  # < 0.2s — not worth it
+            return audio_float
+        if not np.any(x):
+            return audio_float  # Spectral gating divides by zero on digital silence.
+        out = nr.reduce_noise(y=x, sr=sr, stationary=False, prop_decrease=0.85)
+        out = np.asarray(out, dtype=np.float32)
+        if out.shape != x.shape or not np.isfinite(out).all():
+            return audio_float
+        return out
+    except Exception as e:
+        logger.debug("[Denoise] skipped: %s", e)
+        return audio_float
+
+
 class VoiceInput:
     """Smart voice input with VAD-based recording. Thread-safe."""
 
@@ -206,6 +283,18 @@ class VoiceInput:
         self._active_stream = None
         self.last_error: Optional[str] = None
         self._init()
+        threading.Thread(target=self._warm_audio_imports, daemon=True,
+                         name="AudioWarmup").start()
+
+    @staticmethod
+    def _warm_audio_imports() -> None:
+        """Load optional DSP dependencies before the first utterance ends."""
+        import importlib
+        for module in ("scipy.signal", "noisereduce"):
+            try:
+                importlib.import_module(module)
+            except Exception:
+                pass  # Recording already supports missing optional dependencies.
 
     def stop(self) -> None:
         """Stop an active recording so the application can close cleanly."""
@@ -296,7 +385,10 @@ class VoiceInput:
         self._is_listening = True
 
         try:
-            audio_chunks = self._record_with_vad(on_listening)
+            # Duck background audio (music/YouTube) while recording so it doesn't
+            # bleed into the mic and corrupt STT — restored as soon as capture ends.
+            with _Ducker():
+                audio_chunks = self._record_with_vad(on_listening)
 
             if audio_chunks is None:
                 self.last_error = ERROR_MESSAGES["no_speech"]
@@ -306,22 +398,30 @@ class VoiceInput:
             if on_processing:
                 on_processing()
 
-            # Convert float32 → int16 PCM bytes (with light noise suppression so
-            # mostly the user's voice — not background noise — reaches the STT)
+            # Convert float32 → int16 PCM bytes. Two-stage cleanup so mostly the
+            cleanup_started = time.monotonic()
+            # user's voice — not background noise/music — reaches the STT:
+            #   1. _reduce_noise: high-pass + noise gate + normalize (fast, numpy)
+            #   2. _denoise_spectral: spectral gating (noisereduce) for residual
             audio_float = np.concatenate(audio_chunks)
             audio_float = _reduce_noise(audio_float, SAMPLE_RATE)
+            audio_float = _denoise_spectral(audio_float, SAMPLE_RATE)
             audio_int16 = (np.clip(audio_float, -1.0, 1.0) * 32767).astype(np.int16)
             pcm_bytes = audio_int16.tobytes()
+            logger.info("[Latency] audio_cleanup=%.3fs", time.monotonic() - cleanup_started)
 
             duration = len(audio_float) / SAMPLE_RATE
             logger.info(f"Recording done: {duration:.1f}s, sending to STT...")
 
             # Groq Whisper primary → Google STT fallback
+            stt_started = time.monotonic()
             result = self._groq_whisper_stt(pcm_bytes)
             if result is None:
                 result = self._google_stt(pcm_bytes)
             if result is None:
                 self.last_error = ERROR_MESSAGES["no_speech"]
+            logger.info("[Latency] speech_recognition=%.3fs success=%s",
+                        time.monotonic() - stt_started, bool(result))
             return result
 
         except sd.PortAudioError as e:
@@ -500,6 +600,14 @@ class VoiceInput:
 
     def _groq_whisper_stt(self, pcm_bytes: bytes) -> Optional[str]:
         """Groq Whisper STT — multilingual, free, handles Hindi/English/Marathi."""
+        from assistant.beta_client import credentials, post
+        if credentials():
+            try:
+                return post("/v1/transcribe", data=self._pcm_to_wav(pcm_bytes),
+                            timeout=STT_TIMEOUT + 2).json().get("text", "").strip() or None
+            except Exception:
+                logger.warning("Beta speech recognition unavailable")
+                return None
         groq_key = os.getenv("GROQ_API_KEY", "").strip()
         if not groq_key:
             return None
@@ -521,7 +629,14 @@ class VoiceInput:
                     "model": "whisper-large-v3-turbo",
                     "response_format": "json",
                     "language": "hi",
-                    "prompt": "श्वेता से हिंदी और हिंग्लिश में बातचीत। जैसे: गाना चला दो, टाइम क्या हुआ है, न्यूज़ सुनाओ।",
+                    "prompt": (
+                        "श्वेता से हिंदी और हिंग्लिश में बातचीत और कमांड। उदाहरण: "
+                        "श्वेता यूट्यूब खोलो, ओपन यूट्यूब, गूगल खोलो, "
+                        "कसारिया गाना बजाओ, अरिजीत सिंह का गाना स्पॉटिफाई पे चला दो, "
+                        "कैलकुलेटर खोलो, नोटपैड खोलो, क्रोम बंद करो, स्पॉटिफाई खोलो, "
+                        "वीएस कोड खोलो, बैटरी कितनी है, रैम कितनी है, टाइम क्या हुआ है, "
+                        "मौसम बताओ, न्यूज़ सुनाओ, वॉल्यूम बढ़ा दो, स्क्रीन लॉक कर दो।"
+                    ),
                     "temperature": "0",
                 },
                 timeout=STT_TIMEOUT + 2,
@@ -539,6 +654,10 @@ class VoiceInput:
 
     def _google_stt(self, pcm_bytes: bytes) -> Optional[str]:
         """Google STT fallback with multilingual support."""
+        if os.getenv("SHWETA_BETA_MODE") == "1":
+            return None  # Beta speech is sent only through the disclosed gateway.
+        if not GOOGLE_STT_KEY:
+            return None  # Groq remains primary; Google fallback requires an owner key.
         audio_b64 = base64.b64encode(pcm_bytes).decode("utf-8")
 
         body = {
@@ -562,9 +681,9 @@ class VoiceInput:
                     logger.info(f"[Google STT] Recognized: {text}")
                     return text
             else:
-                logger.warning(f"[Google STT] HTTP {resp.status_code}: {resp.text[:100]}")
+                logger.warning("[Google STT] HTTP %s", resp.status_code)
         except Exception as e:
-            logger.warning(f"[Google STT] Failed: {e}")
+            logger.warning("[Google STT] Failed (%s)", type(e).__name__)
         return None
 
     @staticmethod

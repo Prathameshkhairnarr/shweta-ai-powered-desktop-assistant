@@ -267,40 +267,33 @@ def run_command(command: str) -> Dict[str, str]:
     Args:
         command: Shell command to execute.
     """
-    # Allowlist of safe commands
-    ALLOWED_COMMANDS = [
-        "dir", "cls", "echo", "hostname", "whoami",
-        "ipconfig", "ping", "systeminfo", "tasklist",
-        "date /t", "time /t", "ver",
-        "netstat -an", "wmic cpu get name",
-        "wmic memorychip get capacity",
-    ]
-
-    # Blocked dangerous patterns
-    BLOCKED_PATTERNS = [
-        "del ", "rm ", "format", "shutdown", "restart",
-        "reg ", "regedit", "net user", "net localgroup",
-        "powershell", "cmd /c", "taskkill",
-        "rmdir", "rd ", "attrib", "icacls",
-        "takeown", "cipher", "diskpart",
-        "bcdedit", "sfc", "dism",
-    ]
-
-    command_lower = command.lower().strip()
-
-    # Check blocked patterns
-    for blocked in BLOCKED_PATTERNS:
-        if blocked in command_lower:
-            return {"status": "error", "message": f"Ye command allowed nahi hai (blocked: '{blocked}')."}
-
-    # Check if command starts with an allowed command
-    is_allowed = any(command_lower.startswith(allowed) for allowed in ALLOWED_COMMANDS)
-    if not is_allowed:
-        return {"status": "error", "message": f"Ye command safe list mein nahi hai. Sirf basic info commands allowed hain."}
+    import re
+    normalized = " ".join(command.lower().split())
+    allowed = {
+        "hostname": ["hostname"], "whoami": ["whoami"],
+        "ipconfig": ["ipconfig"], "ipconfig /all": ["ipconfig", "/all"],
+        "systeminfo": ["systeminfo"], "tasklist": ["tasklist"],
+        "netstat -an": ["netstat", "-an"],
+        "wmic cpu get name": ["wmic", "cpu", "get", "name"],
+        "wmic memorychip get capacity": ["wmic", "memorychip", "get", "capacity"],
+    }
+    if normalized.startswith("echo "):
+        # Echo is display-only; never pass its content to a shell.
+        return {"status": "success", "message": command.strip()[5:][:200]}
+    if normalized == "echo":
+        return {"status": "success", "message": ""}
+    builtins = {"cls": "cls", "dir": "dir", "date /t": "date /t",
+                "time /t": "time /t", "ver": "ver"}
+    ping = re.fullmatch(r"ping\s+([a-zA-Z0-9.-]{1,253})", normalized)
+    args = (["ping", "-n", "4", ping.group(1)] if ping else
+            ["cmd", "/d", "/c", builtins[normalized]] if normalized in builtins else
+            allowed.get(normalized))
+    if args is None:
+        return {"status": "error", "message": "Ye command safe list mein nahi hai. Sirf basic info commands allowed hain."}
 
     try:
         result = subprocess.run(
-            command, shell=True, capture_output=True, text=True, timeout=15
+            args, shell=False, capture_output=True, text=True, timeout=15
         )
         output = result.stdout.strip() or result.stderr.strip() or "Command executed."
         if len(output) > 200:

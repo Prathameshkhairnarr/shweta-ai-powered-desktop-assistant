@@ -258,6 +258,10 @@
         let greetingActive = false;   // launch peek + hand-wave greeting
         let greetingStart = 0;
         let camLookY = 1.36;          // animated camera look-at height (for greeting pull-back)
+        // Companion mode: full-body Desktop-Mate-style framing (head to feet),
+        // triggered by ?companion=1. Normal mode stays the portrait close-up.
+        const COMPANION = location.search.indexOf('companion=1') >= 0;
+        let walkFacing = 0;           // -1 left, +1 right, 0 forward (companion walk)
 
         // === EMOTION SYSTEM ===
         let currentEmotion = 'neutral';  // neutral, happy, angry, sad, surprised, relaxed, think, curious, wink, joy, fun, pout, bored, sleepy
@@ -850,14 +854,50 @@
             // actually in frame (the normal portrait is too tight to show arms),
             // then glide back to the portrait once the greeting ends.
             if (typeof camera !== 'undefined' && camera) {
-                const camY = greetingActive ? 1.28 : 1.46;
-                const camZ = greetingActive ? 2.85 : 1.55;
-                const lookY = greetingActive ? 1.15 : 1.36;
+                let camY, camZ, lookY;
+                if (COMPANION) {
+                    // Chibi full-body: pulled back with headroom so the (enlarged)
+                    // head and the feet both stay in frame.
+                    camY = 1.15; camZ = 4.5; lookY = 1.02;
+                } else {
+                    camY = greetingActive ? 1.28 : 1.46;
+                    camZ = greetingActive ? 2.85 : 1.55;
+                    lookY = greetingActive ? 1.15 : 1.36;
+                }
                 camera.position.x = THREE.MathUtils.lerp(camera.position.x, 0, delta * 2.2);
                 camera.position.y = THREE.MathUtils.lerp(camera.position.y, camY, delta * 2.2);
                 camera.position.z = THREE.MathUtils.lerp(camera.position.z, camZ, delta * 2.2);
                 camLookY = THREE.MathUtils.lerp(camLookY, lookY, delta * 2.2);
                 camera.lookAt(0, camLookY, 0);
+
+                // Companion: turn toward the walk direction + a procedural walk
+                // cycle (legs + arms swing) so she actually walks, not slides.
+                if (COMPANION && vrm && vrm.humanoid && vrm.scene) {
+                    // Chibi proportions: enlarge the head once (big head = cute).
+                    if (!vrm._chibiDone) {
+                        const headBone = vrm.humanoid.getRawBoneNode('head') || vrm.humanoid.getBoneNode('head');
+                        if (headBone) { headBone.scale.setScalar(1.6); vrm._chibiDone = true; }
+                    }
+                    const walking = walkFacing !== 0;
+                    const tgtRotY = walkFacing * 0.85;  // face sideways while walking
+                    vrm.scene.rotation.y = THREE.MathUtils.lerp(vrm.scene.rotation.y, tgtRotY, delta * 5);
+
+                    const wt = performance.now() * 0.011;      // walk tempo
+                    const amp = walking ? 0.55 : 0.0;
+                    const s = Math.sin(wt);
+                    const lp = 1 - Math.pow(0.0001, delta);    // smooth toward targets
+                    const H = vrm.humanoid;
+                    const bone = (n) => H.getNormalizedBoneNode(n);
+                    const set = (node, target) => { if (node) node.rotation.x = THREE.MathUtils.lerp(node.rotation.x, target, lp); };
+                    set(bone('leftUpperLeg'),  s * amp);
+                    set(bone('rightUpperLeg'), -s * amp);
+                    set(bone('leftLowerLeg'),  Math.max(0, -s) * amp * 1.0);
+                    set(bone('rightLowerLeg'), Math.max(0,  s) * amp * 1.0);
+                    set(bone('leftUpperArm'),  -s * amp * 0.5);
+                    set(bone('rightUpperArm'),  s * amp * 0.5);
+                    // bob up on each step
+                    vrm.scene.position.y = walking ? Math.abs(Math.sin(wt)) * 0.02 : 0;
+                }
             }
 
             renderer.render(scene, camera);
@@ -1053,6 +1093,11 @@
         window.setStatusText = function (text) {
             const el = document.getElementById('status');
             if (el) el.textContent = text || '';
+        };
+
+        // Companion walk direction: -1 left, +1 right, 0 idle/forward.
+        window.setFacing = function (dir) {
+            walkFacing = Math.max(-1, Math.min(1, dir | 0));
         };
 
         // === CHAT BUBBLE API ===

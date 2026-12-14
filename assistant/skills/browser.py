@@ -307,6 +307,30 @@ def browser_new_tab() -> Dict[str, str]:
         return {"status": "error", "message": str(e)}
 
 
+def close_youtube() -> Dict[str, str]:
+    """Close a currently selected YouTube browser tab, only after verifying focus."""
+    try:
+        import pygetwindow as gw
+        candidates = [
+            w for w in gw.getAllWindows()
+            if "youtube" in w.title.lower()
+            and any(name in w.title.lower() for name in ("chrome", "brave", "edge", "firefox"))
+        ]
+        if len(candidates) != 1:
+            return {"status": "error", "message": "YouTube ka tab select karke phir bolo."}
+        target = candidates[0]
+        if target.isMinimized:
+            target.restore()
+        target.activate()
+        active = gw.getActiveWindow()
+        if active != target or "youtube" not in active.title.lower():
+            return {"status": "error", "message": "YouTube tab focus nahi hua. Tab select karke phir bolo."}
+        pyautogui.hotkey("ctrl", "w")
+        return {"status": "success", "message": "YouTube tab ko close command bhej di."}
+    except Exception:
+        return {"status": "error", "message": "YouTube tab close nahi hua. Tab select karke phir bolo."}
+
+
 def browser_close_tab() -> Dict[str, str]:
     """Close current browser tab."""
     try:

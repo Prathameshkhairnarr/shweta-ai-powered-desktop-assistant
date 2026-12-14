@@ -145,6 +145,7 @@ class DesktopController:
             "media_captions": self._media_captions,
             "browser_new_tab": self._browser_new_tab,
             "browser_close_tab": self._browser_close_tab,
+            "close_youtube": lambda params: browser.close_youtube(),
             "close_tab": self._browser_close_tab,
             "browser_switch_tab": self._browser_switch_tab,
             "browser_back": self._browser_back,

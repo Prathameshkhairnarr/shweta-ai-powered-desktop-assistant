@@ -7,11 +7,14 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-# Load environment variables from .env file
-load_dotenv()
-
-# Project root directory
-PROJECT_ROOT = Path(__file__).parent.resolve()
+# Packaged assets and writable user data must not share a directory.
+RESOURCE_ROOT = Path(__file__).parent.resolve()
+if os.getenv("SHWETA_BETA_MODE") == "1":
+    PROJECT_ROOT = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "ShwetaBeta"
+    PROJECT_ROOT.mkdir(parents=True, exist_ok=True)
+else:
+    PROJECT_ROOT = RESOURCE_ROOT
+    load_dotenv(PROJECT_ROOT / ".env")
 
 # API Keys
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
@@ -61,7 +64,9 @@ AGENT_ENABLED: bool = os.getenv("AGENT_ENABLED", "true").lower() == "true"
 AGENT_MAX_STEPS: int = int(os.getenv("AGENT_MAX_STEPS", "20"))
 AGENT_MAX_WALL_CLOCK_S: int = int(os.getenv("AGENT_MAX_WALL_CLOCK_S", "300"))
 AGENT_CONFIRM_TIMEOUT_S: int = int(os.getenv("AGENT_CONFIRM_TIMEOUT_S", "60"))
-GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+# qwen3.8-27b is the fastest Groq chat model here that reliably honours JSON
+# mode (~0.4s replies) — the gpt-oss models reject response_format=json_object.
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
 
 # Google TTS Settings
 TTS_VOICE_HINDI: str = "hi-IN-Wavenet-A"
@@ -78,6 +83,36 @@ UI_WIDTH: int = 280
 UI_HEIGHT: int = 380
 UI_BG_COLOR: str = "#0D1117"
 ORB_SIZE: int = 120
+
+# --- UI Mode (persistent) ---
+# "interactive" = 3D VRM avatar (home/personal, playful reactions)
+# "serious"     = professional orb + subtitles (office/company, no avatar)
+import json as _json
+_UI_MODE_FILE: Path = PROJECT_ROOT / "ui_mode.json"
+VALID_UI_MODES = ("interactive", "serious")
+
+def get_ui_mode() -> str:
+    """Read the saved UI mode. Defaults to 'interactive'."""
+    try:
+        if _UI_MODE_FILE.exists():
+            data = _json.loads(_UI_MODE_FILE.read_text(encoding="utf-8"))
+            mode = str(data.get("mode", "interactive")).lower()
+            if mode in VALID_UI_MODES:
+                return mode
+    except Exception:
+        pass
+    return "interactive"
+
+def set_ui_mode(mode: str) -> str:
+    """Persist the UI mode. Returns the normalized mode actually saved."""
+    mode = str(mode).lower()
+    if mode not in VALID_UI_MODES:
+        mode = "interactive"
+    try:
+        _UI_MODE_FILE.write_text(_json.dumps({"mode": mode}), encoding="utf-8")
+    except Exception:
+        pass
+    return mode
 
 # Orb Colors
 ORB_IDLE_COLOR: str = "#4A90D9"
@@ -99,7 +134,7 @@ RULES:
 - LANGUAGE MATCH: Pure English input = English reply. Hindi/Hinglish = Hinglish reply. Marathi = Marathi reply.
 - Creators: Prathamesh aur Aryan. Identity: "Main {ASSISTANT_NAME} hoon."
 - Auto-save user facts with remember_user_info (no waiting for "remember this").
-- Music: ONLY play_youtube (no Spotify Premium). Song ID = identify_music.
+- Music/songs: ALWAYS use spotify_play_song{{query}} (plays on Spotify). Song ID = identify_music.
 - Social messages: send_social_message (Roman script only, no Devanagari for names).
 - Research/shopping: browser_agent_task. Multiple tabs: multi_browser_task.
 - Food order (Swiggy/Zomato): order_food{{query}}. Flight search: book_flight{{query}}. NEVER pay/enter OTP/card — cart/results tak le jaao, payment user karega.

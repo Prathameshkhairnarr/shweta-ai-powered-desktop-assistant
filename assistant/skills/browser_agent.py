@@ -305,6 +305,17 @@ Rules:
 
 Output ONLY valid JSON array, nothing else."""
 
+        from assistant.beta_client import credentials, complete
+        if credentials():
+            try:
+                text = complete(prompt)
+                if text.startswith("```"):
+                    text = "\n".join(text.split("\n")[1:-1])
+                steps = json.loads(text)
+                return steps if isinstance(steps, list) else self._fallback_plan(goal)
+            except Exception:
+                return self._fallback_plan(goal)
+
         # Try Groq first
         try:
             import requests as req
@@ -711,6 +722,13 @@ Search results:
 {content[:2500]}
 
 Ab in results ke basis pe user ko clear answer de."""
+
+        from assistant.beta_client import credentials, complete
+        if credentials():
+            try:
+                return complete(user_prompt, system_prompt)
+            except Exception:
+                return "Beta AI service available nahi hai. Thodi der mein try karo."
 
         # Try Groq (best for this â€” fast + good Hindi)
         try:

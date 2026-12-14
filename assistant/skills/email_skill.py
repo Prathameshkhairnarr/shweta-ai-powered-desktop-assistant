@@ -113,6 +113,18 @@ Rules:
 Output format (JSON only):
 {{"subject": "...", "body": "..."}}"""
 
+    from assistant.beta_client import credentials, complete
+    if credentials():
+        try:
+            text = complete(prompt)
+            if text.startswith("```"):
+                text = "\n".join(text.splitlines()[1:-1])
+            draft = json.loads(text)
+            if isinstance(draft, dict) and all(isinstance(draft.get(k), str) for k in ('subject', 'body')):
+                return draft
+        except Exception:
+            pass
+
     # Try Groq
     try:
         if GROQ_API_KEY:

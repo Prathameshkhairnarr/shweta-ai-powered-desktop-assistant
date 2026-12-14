@@ -207,8 +207,37 @@ def setup_terminal_logging(level: str = "INFO") -> None:
         "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
     ))
 
+    # Session handler — full INFO detail (command → brain → action) to a fresh
+    # file each run, so the live flow can be inspected without the console.
+    session_handler = logging.FileHandler(LOGS_DIR / "session.log", mode="w", encoding="utf-8")
+    session_handler.setLevel(logging.INFO)
+    session_handler.setFormatter(logging.Formatter(
+        "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+    ))
+
+    class _SecretRedactingFormatter(logging.Formatter):
+        def __init__(self, wrapped):
+            super().__init__()
+            self._wrapped = wrapped
+
+        def format(self, record):
+            output = self._wrapped.format(record)
+            import os
+            for key in ("TELEGRAM_BOT_TOKEN", "SPOTIFY_CLIENT_SECRET", "GROQ_API_KEY",
+                        "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_STT_KEY", "GITHUB_TOKEN",
+                        "SHWETA_BETA_TOKEN", "MURF_API_KEY", "AWS_SECRET_ACCESS_KEY",
+                        "AWS_SESSION_TOKEN", "FREEMODEL_API_KEY"):
+                secret = os.environ.get(key, "")
+                if secret:
+                    output = output.replace(secret, "[REDACTED]")
+            return output
+
+    for handler in (console, file_handler, session_handler):
+        handler.setFormatter(_SecretRedactingFormatter(handler.formatter))
+
     root.addHandler(console)
     root.addHandler(file_handler)
+    root.addHandler(session_handler)
 
     # Suppress noisy third-party loggers
     for noisy in [

@@ -1,0 +1,6 @@
+**
+!beta_backend/
+!beta_backend/**
+beta_backend/__pycache__/
+beta_backend/*.sqlite3
+beta_backend/.env*

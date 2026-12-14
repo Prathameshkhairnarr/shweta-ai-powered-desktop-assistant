@@ -84,6 +84,31 @@ _sp_client = None
 _sp_available = False
 
 
+_CALIB_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "spotify_calib.json")
+
+
+def _has_play_calibration() -> bool:
+    return os.path.exists(_CALIB_PATH)
+
+
+def _load_play_calibration():
+    """Screen fractions of the Spotify play button. Prefers the one-time
+    calibration file, then env vars, then a rough default."""
+    try:
+        import json
+        with open(_CALIB_PATH, encoding="utf-8") as f:
+            d = json.load(f)
+        return float(d["fx"]), float(d["fy"])
+    except Exception:
+        return float(os.getenv("SPOTIFY_PLAY_FX", "0.30")), float(os.getenv("SPOTIFY_PLAY_FY", "0.52"))
+
+
+def save_play_calibration(fx: float, fy: float) -> None:
+    import json
+    with open(_CALIB_PATH, "w", encoding="utf-8") as f:
+        json.dump({"fx": round(float(fx), 4), "fy": round(float(fy), 4)}, f)
+
+
 def _init_spotipy():
     """Initialize Spotipy client with OAuth (lazy, one-time)."""
     global _sp_client, _sp_available
@@ -118,7 +143,8 @@ def _init_spotipy():
             scope=scope,
             cache_path=os.path.join(os.path.dirname(__file__), "..", "..", ".spotify_cache"),
             open_browser=True,
-        ))
+            requests_timeout=5,
+        ), requests_timeout=5, retries=0, status_retries=0)
         _sp_available = True
         logger.info("[Spotify] API connected!")
         return True
@@ -275,38 +301,108 @@ def spotify_now_playing() -> Dict[str, str]:
         return {"status": "error", "message": str(e)}
 
 
+def spotify_auto_play(query: str) -> Dict[str, str]:
+    """No-Premium playback: open Spotify's search for the song and auto-click the
+    top result to play it (screen automation). Fragile by nature — the click
+    target is tunable via SPOTIFY_PLAY_FX / SPOTIFY_PLAY_FY (screen fractions)."""
+    import urllib.parse
+    try:
+        _ensure_spotify_open()
+        time.sleep(1.0)
+        # Open Spotify straight to the search results for this song.
+        os.startfile("spotify:search:" + urllib.parse.quote(query))
+        time.sleep(4.5)
+        try:
+            import pygetwindow as gw
+            import pyautogui
+            win = next((w for w in gw.getAllWindows()
+                        if "spotify" in w.title.lower() and w.title.strip()), None)
+            if win:
+                if win.isMinimized:
+                    win.restore()
+                try:
+                    win.maximize()
+                except Exception:
+                    pass
+                win.activate()
+                time.sleep(0.7)
+            W, H = pyautogui.size()
+            fx, fy = _load_play_calibration()
+            x, y = int(W * fx), int(H * fy)
+            # Hover first (reveals the green play button on the top result), then
+            # click it. A calibrated spot (the real play button) uses a single
+            # click; the uncalibrated default double-clicks a track row.
+            pyautogui.moveTo(x, y, duration=0.25)
+            time.sleep(0.35)
+            # Click behaviour depends on WHAT was calibrated:
+            #  • A calibrated spot should be the TOP-RESULT's green play button,
+            #    which plays on a SINGLE click — double-clicking it would play then
+            #    immediately pause (toggle).
+            #  • The uncalibrated default points at a track ROW, which needs a
+            #    double-click (single click only selects it).
+            if _has_play_calibration():
+                pyautogui.click(x, y)
+                _kind = "single-click (calibrated)"
+            else:
+                pyautogui.doubleClick(x, y)
+                _kind = "double-click (default row)"
+            logger.info(f"[Spotify] auto-play {_kind} at ({x},{y}) for '{query}'")
+            return {"status": "success", "message": f"Spotify pe {query} chala rahi hoon."}
+        except Exception as e:
+            logger.warning(f"[Spotify] auto-click failed: {e}")
+            return {"status": "success", "message": f"Spotify pe {query} khol diya, play dabaiye."}
+    except Exception as e:
+        logger.error(f"[Spotify] auto_play failed: {e}")
+        return {"status": "error", "message": f"Spotify open nahi kar payi: {e}"}
+
+
 def spotify_play_song(query: str) -> Dict[str, str]:
-    """Search and play a specific song on Spotify."""
+    """Play a song on Spotify. Uses the Web API when a Premium app is available,
+    otherwise falls back to desktop screen automation (no Premium needed)."""
     try:
         if _init_spotipy() and _sp_client:
-            results = _sp_client.search(q=query, type="track", limit=1)
-            tracks = results.get("tracks", {}).get("items", [])
-            if tracks:
-                track = tracks[0]
-                name = track["name"]
-                artist = track["artists"][0]["name"]
-                uri = track["uri"]
-                try:
-                    _sp_client.start_playback(uris=[uri])
+            try:
+                results = _sp_client.search(q=query, type="track", limit=1)
+                tracks = results.get("tracks", {}).get("items", [])
+                if tracks:
+                    track = tracks[0]
+                    name = track["name"]
+                    artist = track["artists"][0]["name"]
+                    uri = track["uri"]
+                    try:
+                        _sp_client.start_playback(uris=[uri])
+                    except Exception as exc:
+                        if getattr(exc, "http_status", None) != 404:
+                            raise
+                        devices = _sp_client.devices().get("devices", [])
+                        if not any(d.get("type") == "Computer" and d.get("id")
+                                   and not d.get("is_restricted") for d in devices):
+                            _ensure_spotify_open()
+                        device_deadline = time.monotonic() + 8.0
+                        for attempt in range(8):
+                            if time.monotonic() >= device_deadline:
+                                raise
+                            if attempt:
+                                devices = _sp_client.devices().get("devices", [])
+                            desktop = next(
+                                (d for d in devices if d.get("type") == "Computer"
+                                 and d.get("id") and not d.get("is_restricted")),
+                                None,
+                            )
+                            if desktop:
+                                _sp_client.start_playback(device_id=desktop["id"], uris=[uri])
+                                break
+                            if attempt < 7:
+                                time.sleep(min(1, max(0, device_deadline - time.monotonic())))
+                        else:
+                            raise
                     return {"status": "success", "message": f"Playing: {name} — {artist}"}
-                except Exception:
-                    # Premium required — open in Spotify app
-                    _open_spotify_uri(uri)
-                    time.sleep(2)
-                    return {"status": "success", "message": f"Opening: {name} — {artist}"}
-            else:
-                return {"status": "error", "message": f"'{query}' nahi mila Spotify pe."}
-
-        # Without API — search on YouTube instead
-        from assistant.skills.browser import play_youtube
-        return play_youtube(query)
+            except Exception as api_exc:
+                # API blocked (no Premium / 403) → desktop screen automation.
+                logger.info(f"[Spotify] API unavailable ({str(api_exc)[:60]}) → desktop auto-play")
+        return spotify_auto_play(query)
     except Exception as e:
-        # Final fallback — YouTube
-        try:
-            from assistant.skills.browser import play_youtube
-            return play_youtube(query)
-        except Exception:
-            return {"status": "error", "message": str(e)}
+        return {"status": "error", "message": str(e)}
 
 
 def spotify_play_playlist(playlist_name: str) -> Dict[str, str]:
