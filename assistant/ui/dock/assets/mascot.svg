@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <defs>
+    <!-- Glow filters -->
+    <filter id="glow-purple" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="glow-blue" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="2.5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft-shadow">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity="0.4"/>
+    </filter>
+    <!-- Gradient for body -->
+    <linearGradient id="body-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2a2a3e"/>
+      <stop offset="100%" stop-color="#1a1a2e"/>
+    </linearGradient>
+    <!-- Eye glow gradient -->
+    <radialGradient id="eye-glow-l" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#80d0ff"/>
+      <stop offset="60%" stop-color="#6c5ce7"/>
+      <stop offset="100%" stop-color="#6c5ce7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="eye-glow-r" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#80d0ff"/>
+      <stop offset="60%" stop-color="#6c5ce7"/>
+      <stop offset="100%" stop-color="#6c5ce7" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Halo gradient -->
+    <linearGradient id="halo-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6c5ce7"/>
+      <stop offset="50%" stop-color="#74b9ff"/>
+      <stop offset="100%" stop-color="#a29bfe"/>
+    </linearGradient>
+    <!-- Antenna glow -->
+    <radialGradient id="antenna-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#74b9ff"/>
+      <stop offset="100%" stop-color="#74b9ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Floating halo ring -->
+  <ellipse cx="60" cy="22" rx="20" ry="5" fill="none" stroke="url(#halo-grad)" 
+           stroke-width="2" opacity="0.7" filter="url(#glow-purple)">
+    <animateTransform attributeName="transform" type="translate" 
+                      values="0,0;0,-2;0,0" dur="3s" repeatCount="indefinite"/>
+  </ellipse>
+
+  <!-- Body (round chibi robot) -->
+  <g filter="url(#soft-shadow)">
+    <!-- Main body circle -->
+    <circle cx="60" cy="65" r="32" fill="url(#body-grad)" stroke="#6c5ce7" stroke-width="1.5" opacity="0.95"/>
+    
+    <!-- Body highlight -->
+    <ellipse cx="52" cy="50" rx="14" ry="8" fill="white" opacity="0.06" transform="rotate(-15,52,50)"/>
+    
+    <!-- Chest plate / screen -->
+    <rect x="46" y="72" width="28" height="14" rx="5" fill="#0d0d1a" stroke="#6c5ce7" stroke-width="0.8" opacity="0.9"/>
+    <!-- Screen lines (heartbeat style) -->
+    <polyline points="49,79 53,79 55,75 57,83 59,79 63,79 65,76 67,82 69,79 71,79" 
+              fill="none" stroke="#74b9ff" stroke-width="1" opacity="0.8">
+      <animate attributeName="opacity" values="0.8;0.3;0.8" dur="2s" repeatCount="indefinite"/>
+    </polyline>
+  </g>
+
+  <!-- Ears / side sensors -->
+  <rect x="24" y="55" width="8" height="16" rx="4" fill="#2a2a3e" stroke="#a29bfe" stroke-width="1">
+    <animate attributeName="fill" values="#2a2a3e;#3a3a5e;#2a2a3e" dur="4s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="88" y="55" width="8" height="16" rx="4" fill="#2a2a3e" stroke="#a29bfe" stroke-width="1">
+    <animate attributeName="fill" values="#2a2a3e;#3a3a5e;#2a2a3e" dur="4s" repeatCount="indefinite" begin="2s"/>
+  </rect>
+
+  <!-- Eyes -->
+  <!-- Left eye -->
+  <g filter="url(#glow-blue)">
+    <ellipse cx="48" cy="58" rx="8" ry="9" fill="#0d0d1a"/>
+    <ellipse cx="48" cy="58" rx="6" ry="7" fill="url(#eye-glow-l)">
+      <animate attributeName="ry" values="7;1;7" dur="4s" begin="2s" repeatCount="indefinite"/>
+    </ellipse>
+    <!-- Eye sparkle -->
+    <circle cx="45" cy="55" r="2" fill="white" opacity="0.8"/>
+    <circle cx="50" cy="60" r="1" fill="white" opacity="0.5"/>
+  </g>
+  
+  <!-- Right eye -->
+  <g filter="url(#glow-blue)">
+    <ellipse cx="72" cy="58" rx="8" ry="9" fill="#0d0d1a"/>
+    <ellipse cx="72" cy="58" rx="6" ry="7" fill="url(#eye-glow-r)">
+      <animate attributeName="ry" values="7;1;7" dur="4s" begin="2s" repeatCount="indefinite"/>
+    </ellipse>
+    <!-- Eye sparkle -->
+    <circle cx="69" cy="55" r="2" fill="white" opacity="0.8"/>
+    <circle cx="74" cy="60" r="1" fill="white" opacity="0.5"/>
+  </g>
+
+  <!-- Cute smile -->
+  <path d="M52,68 Q60,74 68,68" fill="none" stroke="#a29bfe" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
+
+  <!-- Blush marks -->
+  <ellipse cx="40" cy="66" rx="5" ry="3" fill="#e84393" opacity="0.2"/>
+  <ellipse cx="80" cy="66" rx="5" ry="3" fill="#e84393" opacity="0.2"/>
+
+  <!-- Antenna -->
+  <line x1="60" y1="33" x2="60" y2="24" stroke="#a29bfe" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="60" cy="22" r="4" fill="url(#antenna-glow)" filter="url(#glow-purple)">
+    <animate attributeName="r" values="4;5;4" dur="2s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="1;0.6;1" dur="2s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="60" cy="22" r="2.5" fill="#74b9ff"/>
+
+  <!-- Little feet -->
+  <ellipse cx="48" cy="98" rx="10" ry="5" fill="#1a1a2e" stroke="#6c5ce7" stroke-width="1"/>
+  <ellipse cx="72" cy="98" rx="10" ry="5" fill="#1a1a2e" stroke="#6c5ce7" stroke-width="1"/>
+  
+  <!-- Legs -->
+  <rect x="45" y="90" width="6" height="10" rx="3" fill="#2a2a3e"/>
+  <rect x="69" y="90" width="6" height="10" rx="3" fill="#2a2a3e"/>
+
+  <!-- Little arms -->
+  <g>
+    <path d="M28,62 Q22,70 26,78" fill="none" stroke="#2a2a3e" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="26" cy="78" r="4" fill="#2a2a3e" stroke="#a29bfe" stroke-width="0.8"/>
+  </g>
+  <g>
+    <path d="M92,62 Q98,70 94,78" fill="none" stroke="#2a2a3e" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="94" cy="78" r="4" fill="#2a2a3e" stroke="#a29bfe" stroke-width="0.8"/>
+    <!-- Waving animation on right hand -->
+    <animateTransform attributeName="transform" type="rotate" 
+                      values="0,92,62;-15,92,62;0,92,62;10,92,62;0,92,62" 
+                      dur="3s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Floating particles -->
+  <circle cx="30" cy="30" r="1.5" fill="#74b9ff" opacity="0.4">
+    <animate attributeName="cy" values="30;20;30" dur="5s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0.4;0.8;0.4" dur="5s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="90" cy="25" r="1" fill="#a29bfe" opacity="0.3">
+    <animate attributeName="cy" values="25;18;25" dur="4s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0.3;0.7;0.3" dur="4s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="15" cy="80" r="1" fill="#6c5ce7" opacity="0.3">
+    <animate attributeName="cy" values="80;72;80" dur="6s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="105" cy="85" r="1.5" fill="#74b9ff" opacity="0.3">
+    <animate attributeName="cy" values="85;78;85" dur="4.5s" repeatCount="indefinite"/>
+  </circle>
+</svg>
+

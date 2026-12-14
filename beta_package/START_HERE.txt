@@ -1,0 +1,38 @@
+SHWETA FRIENDS BETA — WINDOWS 10/11 x64
+
+Before installing
+Ask the person who invited you for your HTTPS server URL and personal beta token.
+The app cannot connect using the owner's localhost/127.0.0.1 address from another PC.
+Internet is required for speech recognition, generated voice and AI responses.
+This is an invitation beta. Account integrations need your own separate setup.
+
+Install
+1. Extract the entire ZIP into a normal folder. Do not run it inside the ZIP viewer.
+2. Double-click INSTALL_BETA.cmd. No administrator account is normally needed.
+3. Installation does NOT start the assistant automatically.
+4. When ready, open the Shweta Beta desktop shortcut, enter your URL and token,
+   read the data notice, and connect. Allow microphone access in Windows if needed.
+5. Keep this extracted setup folder: it contains your installation's undo record.
+
+Undo in one click
+Close Shweta first, then double-click UNDO_INSTALL.cmd in this SAME setup folder.
+An update restores the previous version. A first installation removes the installed
+app from its normal location. Settings and user files are preserved in either case.
+Repeated undo clicks do not remove a restored previous version.
+Backup application folders are retained next to the install folder for recovery.
+
+Reconnect
+Run CHANGE_CONNECTION.cmd to open connection settings when you choose to.
+Never send your token, private logs or connected-account credentials to other testers.
+
+Support and privacy
+Contact the person who gave you this invitation. Read PRIVACY.md before connecting.
+If the backend is offline or your token is revoked, ask the inviter for help.
+This package is unsigned; no publisher certificate has been added. Check the ZIP
+SHA-256 with the inviter through a trusted channel. Do not disable Windows security.
+
+Test coverage
+Read TEST_RESULTS.json and RELEASE_NOTES.md. Offline tests do not prove performance
+on every microphone/PC, real account integration, or uninterrupted long sessions.
+Music services, email and Telegram require separately configured accounts; the
+developer's credentials and personal files are not included.

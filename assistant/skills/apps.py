@@ -6,6 +6,8 @@ Handles opening and closing desktop applications.
 import logging
 import os
 import platform
+import re
+import shutil
 import subprocess
 from typing import Dict, Optional
 
@@ -108,7 +110,19 @@ def open_vscode() -> Dict[str, str]:
     """
     try:
         if OS_NAME == "Windows":
-            subprocess.Popen(["code"], shell=True)
+            candidates = [
+                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Microsoft VS Code", "Code.exe"),
+                os.path.join(os.environ.get("ProgramFiles", ""), "Microsoft VS Code", "Code.exe"),
+            ]
+            executable = next((path for path in candidates if os.path.isfile(path)), None)
+            if executable:
+                subprocess.Popen([executable], shell=False)
+            else:
+                shortcut = _find_start_menu_shortcut("visual studio code")
+                if shortcut:
+                    os.startfile(shortcut)
+                else:
+                    return {"status": "error", "message": "VS Code installation nahi mili."}
         elif OS_NAME == "Linux":
             subprocess.Popen(["code"])
 
@@ -130,7 +144,7 @@ def open_spotify() -> Dict[str, str]:
         if OS_NAME == "Windows":
             # Try desktop app first
             try:
-                subprocess.Popen(["spotify.exe"], shell=True)
+                subprocess.Popen(["spotify.exe"], shell=False)
             except FileNotFoundError:
                 import webbrowser
                 webbrowser.open("https://open.spotify.com")
@@ -171,10 +185,10 @@ def close_app(app_name: str) -> Dict[str, str]:
             else:
                 # Try with partial name match
                 result = subprocess.run(
-                    f'taskkill /FI "WINDOWTITLE eq {app_name}*" /F',
+                    ["taskkill", "/FI", f"WINDOWTITLE eq {app_name}*", "/F"],
                     capture_output=True,
                     text=True,
-                    shell=True
+                    shell=False
                 )
                 msg = f"{app_name} band karne ki koshish ki."
         elif OS_NAME == "Linux":
@@ -268,6 +282,8 @@ def open_app(app_name: str) -> Dict[str, str]:
 
         # Check if we have a known mapping
         app_lower = app_name.lower().strip()
+        if not re.fullmatch(r"[\w .+()-]{1,80}", app_lower, flags=re.UNICODE):
+            return {"status": "error", "message": "App name mein unsupported characters hain."}
         command = app_map.get(app_lower, None)
 
         if OS_NAME == "Windows":
@@ -275,7 +291,7 @@ def open_app(app_name: str) -> Dict[str, str]:
                 try:
                     os.startfile(command)
                 except Exception:
-                    subprocess.Popen(command, shell=True)
+                    subprocess.Popen([command], shell=False)
                 logger.info(f"Opened app: {app_name}")
                 return {"status": "success", "message": f"{app_name} khol diya."}
 
@@ -288,13 +304,12 @@ def open_app(app_name: str) -> Dict[str, str]:
                 logger.info(f"Launched via shortcut: {shortcut}")
                 return {"status": "success", "message": f"{app_name} khol diya."}
 
-            # Try the Windows 'start' resolver (App Paths / PATH, e.g. steam, code).
-            try:
-                subprocess.Popen(f'start "" "{app_lower}"', shell=True)
+            # PATH lookup without interpreting app names as shell syntax.
+            executable = shutil.which(app_lower) or shutil.which(app_lower + ".exe")
+            if executable:
+                subprocess.Popen([executable], shell=False)
                 logger.info(f"Launched via start: {app_name}")
                 return {"status": "success", "message": f"{app_name} khol diya."}
-            except Exception:
-                pass
 
             # Last resort: Start-menu search typing (with enough time to populate).
             import pyautogui

@@ -42,6 +42,27 @@ setup_terminal_logging(LOG_LEVEL)
 logger = logging.getLogger(__name__)
 
 
+def _source_name(src: str) -> str:
+    """Map a Windows media SourceAppUserModelId to a friendly app name for the dock."""
+    s = (src or "").lower()
+    table = [
+        ("spotify", "Spotify"), ("youtube", "YouTube"), ("chrome", "Chrome"),
+        ("msedge", "Edge"), ("edge", "Edge"), ("firefox", "Firefox"),
+        ("brave", "Brave"), ("opera", "Opera"), ("vlc", "VLC"),
+        ("zunemusic", "Groove"), ("groove", "Groove"),
+        ("zunevideo", "Movies & TV"), ("video.ui", "Movies & TV"),
+        ("wmplayer", "Media Player"), ("itunes", "iTunes"),
+        ("amazonmusic", "Amazon Music"), ("gaana", "Gaana"), ("jiosaavn", "JioSaavn"),
+    ]
+    for key, name in table:
+        if key in s:
+            return name
+    # fallback: strip the raw id down to something readable
+    raw = (src or "").split("!")[0]
+    raw = raw.split("\\")[-1].replace(".exe", "").replace("_", " ").strip()
+    return (raw[:14].title() if raw else "Playing")
+
+
 class ShwetaAssistant:
     """Main application class that orchestrates all components."""
 
@@ -96,6 +117,7 @@ class ShwetaAssistant:
             on_mic_click=self._on_mic_click,
             on_quick_action=self._on_quick_action,
             on_close=self._begin_shutdown,
+            on_text_submit=self._on_text_submit,
         )
 
         # Connect lip sync: voice_output → avatar
@@ -224,6 +246,106 @@ class ShwetaAssistant:
         self.ui.schedule(lambda: self.ui._run_js(js_code))
         logger.info(f"[Music Vibe] {mood} @ {bpm} BPM")
 
+    def _start_lyrics(self, query: str) -> None:
+        """Fetch synced lyrics for the playing song and scroll them on the dock
+        karaoke-style. No-op in avatar mode (set_lyric is guarded). Sync is
+        approximate — YouTube load/ad time offsets the real start."""
+        import time
+        token = time.time()
+        self._lyrics_token = token
+
+        def _emit(cur_line, next_line, title=None, artist=None):
+            self.ui.schedule(self.ui.set_now_playing, (title or query[:40] or "Music"),
+                             (artist or "Spotify"), "#1DB954", "#1ed760")
+            self.ui.schedule(self.ui.set_lyric, "", cur_line, next_line)
+
+        def _synced_run():
+            """Real sync via the Windows media session: true position, pause-aware."""
+            from assistant.skills import media_session as ms
+            from assistant.skills.lyrics import fetch_synced_lyrics
+            # Wait for the song to actually begin (Spotify launch + search + play).
+            deadline = time.time() + 25
+            np = None
+            while time.time() < deadline and self._lyrics_token == token and not self._shutting_down:
+                np = ms.get_now_playing("spotify")
+                if np and np.get("title"):
+                    break
+                time.sleep(0.6)
+            if not np or not np.get("title"):
+                return False  # nothing playing yet → let caller fall back
+            cur_title, lines, last_cur = None, None, -2
+            while self._lyrics_token == token and not self._shutting_down:
+                np = ms.get_now_playing("spotify")
+                if not np or not np.get("title"):
+                    break  # playback ended / Spotify closed → stop lyrics
+                if np["title"] != cur_title:
+                    cur_title = np["title"]
+                    key = (np["title"] + " " + np["artist"]).strip()
+                    lines, _ = fetch_synced_lyrics(key)
+                    if not lines:
+                        lines, _ = fetch_synced_lyrics(query)
+                    last_cur = -2
+                    logger.info("[Lyrics] track='%s' synced=%s", key, bool(lines))
+                    if not lines:
+                        _emit("♪ " + np["title"], np["artist"], np["title"], np["artist"])
+                if not np.get("playing"):
+                    time.sleep(0.4)  # PAUSED → hold the current line, don't advance
+                    continue
+                if lines:
+                    pos = np.get("position", 0.0)
+                    cur = -1
+                    for i, (tt, _t) in enumerate(lines):
+                        if tt <= pos:
+                            cur = i
+                        else:
+                            break
+                    if cur != last_cur:
+                        last_cur = cur
+                        if cur < 0:
+                            _emit("♪", lines[0][1], np["title"], np["artist"])
+                        else:
+                            nxt = lines[cur + 1][1] if cur + 1 < len(lines) else ""
+                            _emit(lines[cur][1], nxt, np["title"], np["artist"])
+                time.sleep(0.3)
+            return True
+
+        def _approx_run():
+            """Fallback (no winsdk): approximate timer-based scroll by query."""
+            from assistant.skills.lyrics import fetch_synced_lyrics
+            lines, _ = fetch_synced_lyrics(query)
+            if not lines or self._lyrics_token != token or self._shutting_down:
+                return
+            time.sleep(3.0)
+            start = time.time()
+            while self._lyrics_token == token and not self._shutting_down:
+                elapsed = time.time() - start
+                cur = -1
+                for i, (tt, _t) in enumerate(lines):
+                    if tt <= elapsed:
+                        cur = i
+                    else:
+                        break
+                if cur < 0:
+                    _emit("♪", lines[0][1])
+                else:
+                    nxt = lines[cur + 1][1] if cur + 1 < len(lines) else ""
+                    _emit(lines[cur][1], nxt)
+                if elapsed > lines[-1][0] + 6:
+                    break
+                time.sleep(0.5)
+
+        def _run():
+            try:
+                from assistant.skills import media_session as ms
+                if ms.available():
+                    if _synced_run():
+                        return
+                _approx_run()
+            except Exception as e:
+                logger.warning(f"[Lyrics] {e}")
+
+        threading.Thread(target=_run, daemon=True, name="LyricsScroll").start()
+
     def _on_change_style(self, style_type: str) -> None:
         """Callback to change avatar style."""
         self.ui.schedule(lambda: self.ui.change_style(style_type))
@@ -263,6 +385,15 @@ class ShwetaAssistant:
 
         thread = threading.Thread(target=_execute, daemon=True)
         thread.start()
+
+    def _on_text_submit(self, text: str) -> None:
+        """Typed command from the dock (⌨) or a Haan/Nahi button — process it
+        exactly like a spoken utterance."""
+        if self._shutting_down or not text:
+            return
+        if getattr(self, "_is_processing", False):
+            return
+        threading.Thread(target=self._process_input, args=(text,), daemon=True).start()
 
     def _on_mic_click(self) -> None:
         """Handle mic click — if stuck in thinking/speaking, reset. Otherwise start listening."""
@@ -481,7 +612,11 @@ class ShwetaAssistant:
             return
 
         # Check for special commands
-        if self._handle_special_commands(text):
+        literal_route = self.ai_brain._fast_path(text, "desktop")
+        literal_action = literal_route.get("action") if literal_route else None
+        is_literal_command = literal_action in (
+            "type_text", "copy_to_clipboard", "add_note", "set_reminder", "open_google")
+        if not is_literal_command and self._handle_special_commands(text):
             self._is_processing = False
             return
 
@@ -497,7 +632,10 @@ class ShwetaAssistant:
         # TTS the real reply already starts fast, so no filler is needed.
 
         # Send to Orchestrator (AgentOrchestrator → old brain fast-path or ReAct loop)
+        route_started = time.monotonic()
         response = self.orchestrator.process(text, language_manager=self.desktop_control.language)
+        logger.info("[Latency] routing=%.3fs action=%s",
+                    time.monotonic() - route_started, response.get("action", "none"))
 
         # Track user patterns
         try:
@@ -538,32 +676,124 @@ class ShwetaAssistant:
             self._is_processing = False
             return
 
-        # FALLBACK: If AI promised to play music in reply but didn't send action
+        # FALLBACK: If AI promised to play music in reply but didn't send action.
+        # STT returns Devanagari so the song name isn't in the input — but the
+        # brain's Roman reply ("Lubho ka gaana play kar rahi hoon") has it, so we
+        # pull the actual song from the reply instead of a generic query.
         if (action == "none" or not action) and reply:
             reply_lower = reply.lower()
-            music_promises = ["music", "song", "gana", "bajati", "lagati", "play karti", "sunati", "playlist"]
-            if any(word in reply_lower for word in music_promises):
-                # AI promised music but forgot action — auto-fix
-                # YouTube is the default music provider; Spotify Premium is optional.
-                if any(m in reply_lower for m in ["calm", "relax", "shant", "chill", "lofi"]):
-                    action = "play_youtube"
-                    params = {"query": "chill lofi music playlist"}
+            # Only fire on an actual play-PROMISE ("play kar rahi hoon"), never on a
+            # bare mention of "gaana"/"song" — otherwise a clarifying QUESTION like
+            # "Kya aap koi gaana sunna chahte hain?" wrongly starts trending songs.
+            music_promises = ["play kar rahi", "play kar rhi", "play kar di", "play kar diya",
+                              "play rahi hoon", "laga rahi", "laga rhi", "laga diya", "laga di",
+                              "chala rahi", "chala rhi", "chala diya", "baja rahi", "bajaa rahi",
+                              "bajati hoon", "bajati hu", "suna rahi", "sunati hoon", "sunati hu"]
+            _is_question = ("?" in reply_lower or any(q in reply_lower for q in (
+                "kya aap", "chahte hain", "chahte ho", "chahoge", "sunna chah", "sunoge",
+                "kaunsa", "konsa", "kaun sa", "which song", "batao kaun", "kaun sa gaana")))
+            if (not _is_question) and any(word in reply_lower for word in music_promises):
+                import re as _rem
+                # Extract the real song name from the reply. In Hinglish the song
+                # usually comes BEFORE the verb ("<song> ka gaana play kar rahi"),
+                # so match on the leading phrase, not after the verb.
+                _song = None
+                _stop = {"main", "yeh", "ye", "ek", "koi", "aap", "mera", "meri", "abhi",
+                         "wala", "trending", "spotify", "youtube", "gaana", "gana", "gaane",
+                         "song", "pe", "par", "ka", "ki", "ke"}
+                for _p in (
+                    r'([a-z0-9][a-z0-9 ]{1,30}?)\s+(?:ka|ki|ke)\s+(?:gaana|gana|gaane|song)',
+                    r'([a-z0-9][a-z0-9 ]{1,30}?)\s+(?:gaana|gana|gaane|song)\s+(?:play|chala|laga|baja|suna)',
+                    r'([a-z0-9][a-z0-9 ]{1,30}?)\s+(?:play|chala|laga|baja|suna)\w*\s+(?:kar|rahi|rhi|do|rahe|raha)',
+                ):
+                    _m = _rem.search(_p, reply_lower)
+                    if _m:
+                        _cand = " ".join(w for w in _m.group(1).strip().split() if w not in _stop).strip()
+                        if len(_cand) >= 2:
+                            _song = _cand
+                            break
+                action = "spotify_play_song"
+                if _song:
+                    params = {"query": _song}
+                elif any(m in reply_lower for m in ["calm", "relax", "shant", "chill", "lofi"]):
+                    params = {"query": "chill lofi music"}
                 elif any(m in reply_lower for m in ["happy", "khush", "upbeat"]):
-                    action = "play_youtube"
-                    params = {"query": "happy upbeat music playlist"}
+                    params = {"query": "happy upbeat songs"}
                 elif any(m in reply_lower for m in ["sad", "dukh", "udaas"]):
-                    action = "play_youtube"
-                    params = {"query": "sad chill music playlist"}
+                    params = {"query": "sad songs"}
                 elif any(m in reply_lower for m in ["coding", "focus", "concentrate"]):
-                    action = "play_youtube"
-                    params = {"query": "coding focus music playlist"}
+                    params = {"query": "coding focus music"}
                 elif any(m in reply_lower for m in ["workout", "gym", "exercise"]):
-                    action = "play_youtube"
-                    params = {"query": "workout music playlist"}
+                    params = {"query": "workout songs"}
                 else:
-                    action = "play_youtube"
-                    params = {"query": "chill music playlist"}
-                logger.info(f"[FALLBACK] AI promised music — using YouTube: {params['query']}")
+                    params = {"query": "trending songs"}
+                logger.info(f"[FALLBACK] AI promised music — Spotify: {params['query']}")
+
+        # FALLBACK: user asked to CLOSE an app but the brain emitted no action
+        # while its reply claims it closed something ("Steam band kar diya").
+        # If we recently opened an app, actually close it. Music has its own
+        # pause handling above, so skip when music is active.
+        if (action == "none" or not action) and reply and not getattr(self, "_is_music_active", False):
+            _rl = reply.lower()
+            _tl = text.lower()
+            _close_cues = ("band kar", "bandh kar", "close kar", "band kardo", "band kr",
+                           "band ho", "quit kar", "बंद कर", "बंद कर दो", "close")
+            _last_app = getattr(self, "_last_opened_app", None)
+            if _last_app and (any(w in _rl for w in _close_cues) or any(w in _tl for w in _close_cues)):
+                action = "close_app"
+                params = {"app_name": _last_app}
+                logger.info(f"[FALLBACK] Close intent — closing last opened app: {_last_app}")
+
+        # FALLBACK: user asked to OPEN an app but the brain emitted no action while
+        # its reply claims it opened one ("VS Code khol diya"). Actually open it.
+        if (action == "none" or not action) and reply:
+            _rl = reply.lower()
+            _tl = text.lower()
+            _open_reply_cues = ("khol diya", "khol rahi", "khol di", "kholi", "open kar",
+                                "launch kar", "chalu kar", "start kar")
+            _open_text_cues = ("kholo", "khol do", "khol de", "open karo", "open kar do",
+                               "launch", "chalu karo", "start karo", "khol")
+            if any(c in _rl for c in _open_reply_cues) or any(c in _tl for c in _open_text_cues):
+                # STT often returns Devanagari (Whisper), so the INPUT text won't
+                # contain English app names — but the brain's REPLY is Roman
+                # Hinglish ("Main calculator khol rahi hoon"), so match app names
+                # against the reply too. Value = (action, params).
+                _app_actions = {
+                    "notepad": ("open_notepad", {}),
+                    "calculator": ("open_calculator", {}), "calc": ("open_calculator", {}),
+                    "command prompt": ("open_terminal", {}), "terminal": ("open_terminal", {}),
+                    "cmd": ("open_terminal", {}),
+                    "vs code": ("open_vscode", {}), "vscode": ("open_vscode", {}),
+                    "spotify": ("open_spotify", {}), "youtube": ("open_youtube", {}),
+                    "file manager": ("open_file_manager", {}), "file explorer": ("open_file_manager", {}),
+                    "explorer": ("open_file_manager", {}),
+                    "chrome": ("open_app", {"app_name": "chrome"}),
+                    "brave": ("open_app", {"app_name": "brave"}),
+                    "edge": ("open_app", {"app_name": "msedge"}),
+                    "firefox": ("open_app", {"app_name": "firefox"}),
+                }
+                _combined = _rl + " || " + _tl  # reply (Roman) + input (maybe Devanagari)
+                _open_action, _open_params = None, {}
+                for _name, (_act, _prm) in _app_actions.items():
+                    if _name in _combined:
+                        _open_action, _open_params = _act, dict(_prm)
+                        break
+                if not _open_action:
+                    # Generic: pull the app name from the REPLY (reliably Roman).
+                    import re as _reo
+                    _m = (_reo.search(r'([a-z0-9][a-z0-9 ]{1,19}?)\s*(?:kholo|khol do|khol de|khol|open|launch|chalu|start)', _rl)
+                          or _reo.search(r'(?:open|launch|khol\w*)\s+([a-z0-9][a-z0-9 ]{1,19})', _rl))
+                    if _m:
+                        _stop = {"please", "zara", "ek", "mera", "meri", "the", "app", "ko", "main",
+                                 "aap", "ka", "ki", "ke", "browser", "rahi", "rhi", "hoon", "hun", "hu",
+                                 "kholo", "khol", "open", "launch", "do", "de", "karo", "kar", "diya", "di",
+                                 "mode", "serious", "interactive", "avatar", "daily", "briefing"}
+                        _appn = " ".join(w for w in _m.group(1).strip(" .,-").split() if w not in _stop).strip()
+                        if len(_appn) >= 2 and _appn != "mode":
+                            _open_action, _open_params = "open_app", {"app_name": _appn}
+                if _open_action:
+                    action, params = _open_action, _open_params
+                    logger.info(f"[FALLBACK] Open intent — {action} {params}")
 
         # Set avatar emotion based on AI response
         if emotion:
@@ -591,29 +821,88 @@ class ShwetaAssistant:
         # Execute action first (if any)
         action_message = ""
         if action and action not in ("none", "agent_task"):
-            if action == "clear_history":
+            if action == "set_mode":
+                _m = str(params.get("mode", "")).lower()
+                if _m in ("serious", "professional", "office", "orb"):
+                    _m = "serious"
+                elif _m in ("interactive", "avatar", "normal", "casual"):
+                    _m = "interactive"
+                changed = False
+                if _m in ("serious", "interactive") and hasattr(self.ui, "set_mode"):
+                    try:
+                        changed = self.ui.set_mode(_m)
+                    except Exception:
+                        changed = False
+                if not reply:
+                    reply = (f"{_m.capitalize()} mode on kar diya." if changed
+                             else f"Main pehle se {_m} mode mein hoon.")
+            elif action == "clear_history":
                 self.ai_brain.clear_history()
             else:
-                long_actions = ["identify_music", "react_to_screen", "read_screen", "browser_agent_task", "search_file", "play_youtube"]
+                long_actions = ["identify_music", "react_to_screen", "read_screen", "browser_agent_task", "search_file", "play_youtube", "spotify_play_song"]
                 if action in long_actions and reply:
                     self.ui.schedule(self.ui.set_text, f"?? {reply}")
                     self.ui.schedule(self.ui.show_chat_bubble, reply, 6.0)
                     self.ui.schedule(self.ui.set_state, AvatarWindow.STATE_SPEAKING)
                     current_voice = self.desktop_control.language.get_voice()
                     self.voice_output.speak(reply, voice=current_voice)
-                
+
+                # Dock live-activity: show a "watching Shweta work" chip while a
+                # longer agent task runs (no-op in avatar mode).
+                _activity_kind = {
+                    "order_food": ("order", "Order dhoondh rahi hoon…"),
+                    "book_flight": ("flight", "Flights dekh rahi hoon…"),
+                    "browser_agent_task": ("browser", "Web par kaam kar rahi hoon…"),
+                    "multi_browser_task": ("browser", "Kai tabs chala rahi hoon…"),
+                    "read_screen": ("screen", "Screen padh rahi hoon…"),
+                    "react_to_screen": ("screen", "Screen dekh rahi hoon…"),
+                    "search_file": ("search", "File dhoondh rahi hoon…"),
+                    "identify_music": ("search", "Gaana pehchaan rahi hoon…"),
+                }.get(action)
+                if _activity_kind:
+                    self.ui.schedule(self.ui.set_activity, _activity_kind[0], _activity_kind[1], -1)
+
                 result = self.desktop_control.execute(action, params)
                 logger.info(f"Action result: {result}")
+                if result.get("status") == "error":
+                    reply = result.get("message") or "Action complete nahi hua."
+
+                # Dock updates after the action runs (all no-ops in avatar mode).
+                try:
+                    if action in ("play_youtube", "spotify_play_song"):
+                        _song = str(params.get("query", "")).strip() or "Music"
+                        _src = "Spotify" if action == "spotify_play_song" else "YouTube"
+                        _c1, _c2 = ("#1DB954", "#1ed760") if action == "spotify_play_song" else ("#ff3b30", "#ff9500")
+                        self.ui.schedule(self.ui.set_now_playing, _song, _src, _c1, _c2)
+                        self._start_lyrics(_song)
+                    elif action == "set_timer":
+                        _secs = int(params.get("seconds", 0))
+                        if _secs > 0:
+                            self.ui.schedule(self.ui.set_timer_display, "Timer", _secs)
+                    elif _activity_kind:
+                        self.ui.schedule(self.ui.clear_activity)
+                except Exception:
+                    pass
 
                 # Handle confirmation-needed actions
                 if result.get("status") == "confirm_needed":
                     self.ui.schedule(self.ui.set_text, result["message"])
+                    # Dock approve card (Haan/Nahi) — no-op in avatar mode.
+                    if hasattr(self.ui, "ask_confirm"):
+                        self.ui.schedule(self.ui.ask_confirm, result["message"], "")
                     self.ui.schedule(self.ui.set_state, AvatarWindow.STATE_SPEAKING)
                     current_voice = self.desktop_control.language.get_voice()
                     self.voice_output.speak(result["message"], voice=current_voice, callback=self._on_speaking_done)
                     self._pending_confirm = {"action": action, "params": params}
                     self._is_processing = False
                     return
+
+                # Track the last-opened app so a later "band kar do" can close it.
+                if result.get("status") == "success":
+                    if action == "open_app":
+                        self._last_opened_app = params.get("app_name")
+                    elif action in ("close_app", "close_window"):
+                        self._last_opened_app = None
 
                 # If action returned useful info, use that as reply
                 if result.get("status") == "success" and result.get("message"):
@@ -782,6 +1071,32 @@ class ShwetaAssistant:
         """
         text_lower = text.lower().strip()
 
+        # === UI MODE SWITCH (Serious orb <-> Interactive avatar) ===
+        _serious_triggers = ["serious mode", "professional mode", "office mode", "orb mode",
+                             "serious mod", "professional mod", "serious ho ja", "professional ban"]
+        _interactive_triggers = ["interactive mode", "avatar mode", "normal mode", "avatar dikha",
+                                "interactive mod", "avatar mod", "casual mode", "ghar wala mode"]
+        _mode_req = None
+        if any(t in text_lower for t in _serious_triggers):
+            _mode_req = "serious"
+        elif any(t in text_lower for t in _interactive_triggers):
+            _mode_req = "interactive"
+        if _mode_req:
+            changed = False
+            if hasattr(self.ui, "set_mode"):
+                try:
+                    changed = self.ui.set_mode(_mode_req)
+                except Exception:
+                    changed = False
+            if _mode_req == "serious":
+                reply = "Serious mode on kar diya." if changed else "Main pehle se serious mode mein hoon."
+            else:
+                reply = "Interactive mode on kar diya." if changed else "Main pehle se interactive mode mein hoon."
+            self.ui.schedule(self.ui.show_chat_bubble, reply, 4.0)
+            self.voice_output.speak(reply, callback=self._on_speaking_done)
+            self._is_processing = False
+            return True
+
         # === MUSIC PLAYBACK CONTROL (when a song/video is playing) ===
         # Route volume/skip/stop to the TAB/media, not system volume or closing
         # the whole browser. Only kicks in while music is active.
@@ -808,6 +1123,11 @@ class ShwetaAssistant:
                 media_action, say = "media_play_pause", "Gana rok diya."
             if media_action:
                 self.desktop_control.execute(media_action, {})
+                # Stop the karaoke lyric scroll when the song is paused/stopped.
+                if media_action in ("media_play_pause",):
+                    self._lyrics_token = None
+                    if hasattr(self.ui, "clear_now_playing"):
+                        self.ui.schedule(self.ui.clear_now_playing)
                 self.ui.schedule(self.ui.show_chat_bubble, say, 3.0)
                 self.voice_output.speak(say, callback=self._on_speaking_done)
                 self._is_processing = False
@@ -1097,9 +1417,153 @@ class ShwetaAssistant:
         if hasattr(self, "proactive_manager"):
             self.proactive_manager.stop()
 
+    def _vitals_loop(self) -> None:
+        """Push live time + battery to the dock, and live CPU/RAM/disk to the
+        System-monitor tab, every ~5s (all no-ops in avatar mode)."""
+        import time as _t
+        _psutil = None
+        try:
+            import psutil as _psutil
+            _psutil.cpu_percent(interval=None)  # prime the non-blocking reading
+        except Exception:
+            _psutil = None
+        _last_vitals = 0.0
+        _last_weather = 0.0
+        while not getattr(self, "_shutting_down", False):
+            try:
+                # System monitor — CPU / RAM / disk (every ~5s)
+                if _psutil is not None:
+                    try:
+                        cpu = _psutil.cpu_percent(interval=None)
+                        ram = _psutil.virtual_memory().percent
+                        try:
+                            disk = _psutil.disk_usage("C:\\").percent
+                        except Exception:
+                            disk = _psutil.disk_usage("/").percent
+                        net = None
+                        try:
+                            io = _psutil.net_io_counters()
+                            prev = getattr(self, "_net_prev", None)
+                            self._net_prev = (io.bytes_recv, io.bytes_sent, _t.time())
+                            if prev:
+                                dt = max(0.5, self._net_prev[2] - prev[2])
+                                down = (io.bytes_recv - prev[0]) / dt / 1e6
+                                up = (io.bytes_sent - prev[1]) / dt / 1e6
+                                net = f"↓ {down:.1f} ↑ {up:.1f} MB/s"
+                        except Exception:
+                            net = None
+                        self.ui.schedule(self.ui.set_monitor, cpu, ram, disk, net)
+                    except Exception:
+                        pass
+
+                # Time + battery vitals (every ~30s)
+                if _t.time() - _last_vitals >= 30:
+                    _last_vitals = _t.time()
+                    batt = None
+                    if _psutil is not None:
+                        try:
+                            b = _psutil.sensors_battery()
+                            if b is not None:
+                                batt = f"{int(b.percent)}%" + ("⚡" if b.power_plugged else "")
+                        except Exception:
+                            batt = None
+                    now = _t.strftime("%I:%M %p").lstrip("0")
+                    self.ui.schedule(self.ui.set_vitals, now, batt, None)
+
+                # Live weather — city + temp + animated condition (every ~10 min)
+                if _t.time() - _last_weather >= 600:
+                    _last_weather = _t.time()
+                    try:
+                        from assistant.skills.weather import get_weather
+                        from config import DEFAULT_CITY
+                        w = get_weather(DEFAULT_CITY)
+                        if w.get("status") == "success":
+                            self.ui.schedule(self.ui.set_weather, w.get("city"),
+                                             w.get("temp_value"), w.get("code"))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            _t.sleep(5)
+
+    def _media_watch_loop(self) -> None:
+        """Reflect whatever audio is playing system-wide (Spotify, YouTube, any
+        app) in the dock's Music tab — so the player shows even when the user
+        starts music themselves. Needs winsdk; no-op in avatar mode."""
+        import time as _t
+        try:
+            from assistant.skills import media_session as ms
+            from assistant.skills.lyrics import fetch_synced_lyrics
+        except Exception:
+            return
+        if not ms.available():
+            return
+        last_title = None
+        lines = None
+        last_cur = -2
+        inactive_samples = 0
+        while not getattr(self, "_shutting_down", False):
+            try:
+                np = ms.get_now_playing("any")
+                if not self._is_music_active or (np and np.get("playing")):
+                    inactive_samples = 0
+                else:
+                    inactive_samples += 1
+                    # Allow time for a newly requested track to register in Windows.
+                    if inactive_samples >= 5:
+                        self._on_music_vibe("stop", 0)
+                        inactive_samples = 0
+                if np and np.get("title"):
+                    title = np.get("title", ""); artist = np.get("artist", "")
+                    if title != last_title:
+                        last_title = title; last_cur = -2; lines = None
+                        src = _source_name(np.get("source", ""))
+                        self.ui.schedule(self.ui.set_now_playing, title, artist, "#1DB954", "#1ed760", src)
+                        # fetch synced lyrics for the new track (best-effort)
+                        try:
+                            key = (title + " " + artist).strip()
+                            lines, _ = fetch_synced_lyrics(key)
+                            logger.info("[MediaWatch] track='%s' synced=%s", key, bool(lines))
+                        except Exception:
+                            lines = None
+                        # feed the expanded Apple-style full-screen scroller
+                        self.ui.schedule(self.ui.set_lyrics_full, lines)
+                        if not lines:
+                            # no synced lyrics → leave the lyric line empty (the song
+                            # card already shows title/artist), so it doesn't look stuffed
+                            self.ui.schedule(self.ui.set_lyric, "", "", "")
+                    pos = np.get("position", 0.0); dur = np.get("duration", 0.0)
+                    if dur and dur > 0:
+                        self.ui.schedule(self.ui.set_music_progress, pos, dur)
+                    # scroll synced lyrics to the live position
+                    if np.get("playing") and lines:
+                        cur = -1
+                        for i, (tt, _ln) in enumerate(lines):
+                            if tt <= pos:
+                                cur = i
+                            else:
+                                break
+                        if cur != last_cur:
+                            last_cur = cur
+                            if cur < 0:
+                                self.ui.schedule(self.ui.set_lyric, "", "♪", lines[0][1])
+                            else:
+                                nxt = lines[cur + 1][1] if cur + 1 < len(lines) else ""
+                                self.ui.schedule(self.ui.set_lyric, "", lines[cur][1], nxt)
+                else:
+                    if last_title is not None:
+                        last_title = None; lines = None
+                        self.ui.schedule(self.ui.clear_now_playing)
+                        self.ui.schedule(self.ui.set_lyrics_full, None)
+            except Exception:
+                pass
+            _t.sleep(0.6)
+
     def run(self) -> None:
         """Start the assistant (blocks on PyQt5 main loop)."""
         logger.info(f"{ASSISTANT_NAME} is ready!")
+        threading.Thread(target=self._vitals_loop, daemon=True, name="VitalsLoop").start()
+        threading.Thread(target=self._media_watch_loop, daemon=True, name="MediaWatch").start()
         # NOTE: the launch greeting (spoken hello) is handled by
         # _startup_greet_or_briefing — the avatar's peek + hand wave auto-plays in
         # viewer.html. (A second spoken greeting here caused the "namaste" twice.)
@@ -1167,7 +1631,8 @@ def main() -> None:
             
         # === ACTIVATION CHECK (before anything else) ===
         # In dev mode (no bundle file) this is skipped automatically
-        if not setup_activation():
+        import os
+        if os.getenv("SHWETA_BETA_MODE") != "1" and not setup_activation():
             logger.info("Activation cancelled — exiting.")
             sys.exit(0)
 

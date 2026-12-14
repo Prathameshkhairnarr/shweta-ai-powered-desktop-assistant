@@ -21,6 +21,13 @@ LISTEN_DURATION = 2.0  # Record 2 seconds per check
 COOLDOWN = 2.5         # Seconds between detections
 SILENCE_RMS = 300      # Minimum RMS to bother with STT (int16 scale)
 
+# Confidence gate — only fire when Vosk is actually sure it heard the name,
+# so a random "sweater"-ish sound in normal speech no longer wakes her.
+# A lone word is risky (needs to be near-perfect); the distinctive two-word
+# "hey/hello/hi sweater" phrase is allowed a little lower.
+WAKE_CONF_SINGLE = 0.90   # bare "sweater" / "shweta" said alone — strict
+WAKE_CONF_PHRASE = 0.78   # "hey sweater" etc — more distinctive, relaxed
+
 # Wake word triggers — if ANY of these appear in STT output, activate
 # The small en-IN Vosk model does not contain the name "shweta" in its
 # vocabulary.  In practice it decodes the spoken name as "sweater", so keep
@@ -82,6 +89,7 @@ def _wakeword_worker(queue: threading.Event, stop_event: threading.Event, trigge
         # closest reliable decoding for the user's pronunciation.
         grammar = '["hey sweater", "hello sweater", "hi sweater", "yo sweater", "sweater", "[unk]"]'
         rec = KaldiRecognizer(model, 16000, grammar)
+        rec.SetWords(True)  # per-word confidences, so we can gate on certainty
     except Exception as e:
         print(f"[WakeWord] Failed to load Vosk model: {e}")
         return
@@ -198,24 +206,23 @@ def _wakeword_worker(queue: threading.Event, stop_event: threading.Event, trigge
                 if now - last_detection < COOLDOWN:
                     continue
 
+                # Final results ONLY (partials are too noisy and caused false wakes).
                 if rec.AcceptWaveform(data_bytes):
                     res = json.loads(rec.Result())
-                    text = res.get("text", "").lower()
-                    if text:
-                        # Only print if it heard something substantial to avoid spam
-                        if _is_wake_trigger(text):
-                            logger.info(f"[WakeWord] 🎯 DETECTED! Heard: '{text}'")
+                    text = " ".join((res.get("text", "") or "").lower().split())
+                    if text and _is_wake_trigger(text):
+                        # Confidence gate: average per-word certainty must clear the bar.
+                        words = res.get("result", []) or []
+                        confs = [float(w.get("conf", 1.0)) for w in words]
+                        avg = sum(confs) / len(confs) if confs else 0.0
+                        single = len(text.split()) <= 1
+                        need = WAKE_CONF_SINGLE if single else WAKE_CONF_PHRASE
+                        if avg >= need:
+                            logger.info(f"[WakeWord] 🎯 DETECTED: '{text}' (conf {avg:.2f})")
                             last_detection = time.time()
                             trigger_callback()
-                else:
-                    partial = json.loads(rec.PartialResult())
-                    text = partial.get("partial", "").lower()
-                    if _is_wake_trigger(text, partial=True):
-                        logger.info(f"[WakeWord] 🎯 DETECTED (Partial)! Heard: '{text}'")
-                        last_detection = time.time()
-                        trigger_callback()
-                        # reset recognizer to avoid double trigger
-                        rec.Reset()
+                        else:
+                            logger.debug(f"[WakeWord] ignored low-conf '{text}' (conf {avg:.2f} < {need})")
             except Exception as e:
                 # Keep the listener alive, but make device/read failures
                 # visible in the log instead of silently disabling wake word.

@@ -116,6 +116,14 @@ ACK_FILLERS = ["हाँ", "हम्म", "जी", "ओके"]
 
 # Common phrases to pre-cache at startup (saves Murf credits — spoken from cache instantly).
 PRECACHE_PHRASES = [
+    "YouTube khol rahi hoon.",
+    "Google khol rahi hoon.",
+    "Calculator khol rahi hoon.",
+    "Notepad khol rahi hoon.",
+    "Spotify khol rahi hoon.",
+    "Gaana laga rahi hoon.",
+    "Timer laga rahi hoon.",
+    "YouTube tab band kar rahi hoon.",
     "हाँ बोल", "हाँ बोलो", "ठीक है", "हो गया", "कर दिया",
     "एक सेकंड", "रुक जा", "हो गया भाई", "डन", "रेडी हूँ",
     "हाँ कर रही हूँ", "समझ गई", "मस्त हूँ भाई, तू बता",
@@ -261,7 +269,11 @@ class VoiceOutput:
 
         # --- Murf Falcon 2.1 TTS (PRIMARY — Pooja Conversational) ---
         self._murf_client = None
-        if MURF_API_KEY:
+        from assistant.beta_client import credentials
+        if credentials():
+            self._murf_available = True
+            logger.info("[TTS] Owner-hosted beta voice enabled")
+        elif MURF_API_KEY:
             try:
                 from murf import Murf
                 self._murf_client = Murf(api_key=MURF_API_KEY)
@@ -803,7 +815,15 @@ class VoiceOutput:
         is_hindi = has_devanagari or bool(words & hinglish_markers)
 
         if has_devanagari:
-            return ("mr-IN" if is_marathi else "hi-IN"), False
+            # Mixed script (some Devanagari + romanized Hindi) is common from the
+            # LLM/STT, e.g. "Lubho ka gaana स्पॉटिफ़ाई pe play kar rahi hoon".
+            # Returning convert=False left the Roman Hindi parts to be read with an
+            # English accent (the "Hindi words English mein bolti hai" bug). So for
+            # Hindi, STILL transliterate — to_devanagari passes existing Devanagari
+            # through untouched and keeps genuine English words (apps/tech) in Latin.
+            if is_marathi:
+                return "mr-IN", False
+            return "hi-IN", True
         elif is_marathi:
             return "mr-IN", False
         elif is_hindi:
@@ -845,6 +865,14 @@ class VoiceOutput:
         if self._interrupt_event.is_set():
             return None
         import requests
+        from assistant.beta_client import credentials, post
+        if credentials():
+            try:
+                return post("/v1/speech", json={"text": payload_text, "locale": locale,
+                    "style": style or MURF_STYLE}, timeout=10).content
+            except Exception:
+                logger.warning("Beta voice synthesis unavailable")
+                return None
         style = style or MURF_STYLE
         headers = {"api-key": MURF_API_KEY, "Content-Type": "application/json"}
         payload = {

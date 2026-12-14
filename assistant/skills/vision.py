@@ -92,6 +92,15 @@ def read_screen(question: str = "Screen pe kya dikh raha hai?") -> Dict[str, str
 
     data_url = f"data:image/jpeg;base64,{img_base64}"
 
+    from assistant.beta_client import credentials, post
+    if credentials():
+        try:
+            response = post('/v1/vision', json={'prompt': _vision_prompt(question),
+                'image_base64': img_base64}, timeout=18)
+            return _parse_vision_response(response.json()['choices'][0]['message']['content'].strip())
+        except Exception:
+            return {"status": "error", "message": "Beta screen-reading service abhi available nahi hai."}
+
     # 1) freemodel.in (gpt-5.6-sol) vision — PRIMARY: this account's freemodel key
     #    works and supports image input (verified). Gemini is deprecated/quota-out,
     #    Groq has no vision model, and GitHub vision was flaky (connection error).

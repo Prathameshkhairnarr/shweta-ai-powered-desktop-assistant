@@ -54,6 +54,16 @@ _CONTROL_PATTERNS = {
     "what_did": ["kya kiya", "kya hua", "summary do"],
 }
 
+# When one of these appears with "band kar"/"mat kar", the user means "close THIS
+# app/thing", not "cancel the running task". Keeps "chrome band karo" → close_app.
+_CLOSE_OBJECT_WORDS = [
+    "chrome", "brave", "edge", "firefox", "browser", "spotify", "notepad",
+    "calculator", "calc", "vscode", "vs code", "code", "terminal", "cmd",
+    "explorer", "app", "window", "tab", "game", "steam", "discord", "whatsapp",
+    "telegram", "youtube", "player", "music", "video", "file", "folder",
+    "settings", "word", "excel", "paint", "camera", "photos",
+]
+
 _MULTI_STEP_SIGNALS = [
     # Hindi conjunctions / sequencing
     "aur phir", "uske baad", "then", "aur bhi", "saath mein",
@@ -72,17 +82,30 @@ _MULTI_STEP_SIGNALS = [
 ]
 
 
-def classify_intent(text: str) -> str:
+def classify_intent(text: str, allow_control: bool = True) -> str:
     """
     Fast heuristic intent classifier.
     Returns: "smalltalk" | "single_action" | "multi_step" | "control"
+
+    allow_control=False skips the control-pattern match — used when a cancel-style
+    phrase ("<app> band karo") fired but there's no active task to cancel, so it
+    should be treated as a normal command (e.g. close_app) instead.
     """
     lower = text.lower().strip()
 
     # Control commands
-    for ctype, patterns in _CONTROL_PATTERNS.items():
-        if any(p in lower for p in patterns):
-            return f"control_{ctype}"
+    if allow_control:
+        for ctype, patterns in _CONTROL_PATTERNS.items():
+            if any(p in lower for p in patterns):
+                # "band kar" / "mat kar" also appear in real commands like
+                # "chrome band karo" (close app). A cancel-family control only
+                # makes sense when an object/app word ISN'T present — otherwise
+                # let it fall through to normal action routing.
+                if ctype in ("cancel", "stop_all") and any(
+                    w in lower for w in _CLOSE_OBJECT_WORDS
+                ):
+                    continue
+                return f"control_{ctype}"
 
     # Smalltalk — no tool needed
     if any(p in lower for p in _SMALLTALK_PATTERNS):
@@ -179,13 +202,28 @@ class AgentOrchestrator:
         # Log voice command
         audit_log.log_voice_command(text)
 
+        # Literal payloads can contain "cancel", "pause" or conjunctions.
+        # Route their enclosing command before interpreting payload as control.
+        if self._brain:
+            local_route = self._brain._fast_path(text, "desktop")
+            if local_route and local_route.get("action") in (
+                    "type_text", "copy_to_clipboard", "add_note", "open_google", "set_reminder"):
+                return self._brain.think(text, language_manager)
+
         # Classify intent
         intent = classify_intent(text)
         logger.info("[Orchestrator] intent=%s text='%s'", intent, text[:60])
 
         # ── Control commands ───────────────────────────────────────────────
         if intent.startswith("control_"):
-            return self._handle_control(intent, text)
+            # Cancel/stop only make sense when something is actually running.
+            # If nothing is active, "band kar" was really a normal command
+            # (e.g. "spotify band karo" = close app) — re-route it.
+            if intent in ("control_cancel", "control_stop_all") and not task_manager.list_active():
+                intent = classify_intent(text, allow_control=False)
+                logger.info("[Orchestrator] no active task → re-routed as %s", intent)
+            else:
+                return self._handle_control(intent, text)
 
         # ── Smalltalk — route to old brain (fast path, < 1s) ──────────────
         if intent == "smalltalk" and self._brain:
@@ -225,32 +263,17 @@ class AgentOrchestrator:
         if not intent:
             intent = classify_intent(goal)
 
-        # For multi-step tasks run async; for single-step try sync first
+        # Keep the input/UI worker responsive while the agent performs its steps.
+        # Completion and failure are delivered through the existing event callback.
         if intent == "single_action":
-            # Run synchronously with a short timeout (5 steps max)
             task.max_steps = 5
-            self._loop.run_sync(task)
-            updated = task_manager.get(task.task_id)
-            if updated and updated.state == TaskState.DONE:
-                return self._reply(
-                    updated.final_reply or "Ho gaya!",
-                    updated.emotion or "happy",
-                    task_id=task.task_id,
-                    action="agent_task",
-                )
-            # Fallback reply even if failed
-            final = (updated.final_reply if updated else None) or "Kuch gadbad ho gayi."
-            return self._reply(final, "sad", task_id=task.task_id)
-        else:
-            # Multi-step: start async background loop
-            # Give a SHORT acknowledgement (loop won't interrupt it — PLAN_CREATED has no spoken)
-            self._loop.run(task)
-            return self._reply(
-                "Theek hai, karte hain.",
-                "think",
-                task_id=task.task_id,
-                action="agent_task",
-            )
+        self._loop.run(task)
+        return self._reply(
+            "Theek hai, karte hain.",
+            "think",
+            task_id=task.task_id,
+            action="agent_task",
+        )
 
     def _handle_control(self, intent: str, text: str) -> Dict[str, Any]:
         """Handle task control voice commands."""

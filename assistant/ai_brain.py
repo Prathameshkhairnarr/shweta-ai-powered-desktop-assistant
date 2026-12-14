@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 # KNOWN ACTIONS â€” for validation
 # ============================================================
 KNOWN_ACTIONS = {
-    "none", "open_youtube", "open_google", "open_website", "play_youtube",
+    "none", "open_youtube", "close_youtube", "open_google", "open_website", "play_youtube",
     "media_play_pause", "media_fullscreen", "media_exit_fullscreen",
     "media_next", "media_previous", "media_forward", "media_rewind",
     "media_mute", "media_volume_up", "media_volume_down", "media_set_volume",

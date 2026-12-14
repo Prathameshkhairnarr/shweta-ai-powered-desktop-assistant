@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Shweeta Dynamic Island</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        /* =========================================================
+           ULTRA-PREMIUM APPLE DYNAMIC ISLAND — DESIGN SYSTEM
+           ========================================================= */
+        :root {
+            --bg-island: #000000;
+            --border-subtle: rgba(255, 255, 255, 0.12);
+            --border-highlight: rgba(255, 255, 255, 0.22);
+            --text-primary: #ffffff;
+            --text-secondary: #9aa0a6;
+            --text-muted: #5f6368;
+            --accent-purple: #8b5cf6;
+            --accent-cyan: #06b6d4;
+            --accent-green: #10b981;
+            --accent-red: #ef4444;
+            --accent-amber: #f59e0b;
+            --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+            --font-mono: 'JetBrains Mono', 'Consolas', monospace;
+            --spring-easing: cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body {
+            background: transparent;
+            overflow: hidden;
+            font-family: var(--font-ui);
+            color: var(--text-primary);
+            -webkit-font-smoothing: antialiased;
+            text-rendering: optimizeLegibility;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            padding-top: 0;
+        }
+
+        /* =========================================================
+           DYNAMIC ISLAND CAPSULE (SCREEN TOP DOCKED)
+           ========================================================= */
+        #dock-capsule {
+            position: relative;
+            background: #000000;
+            border-bottom-left-radius: 28px;
+            border-bottom-right-radius: 28px;
+            border: 1px solid var(--border-subtle);
+            border-top: none;
+            box-shadow:
+                0 0 0 1px rgba(255, 255, 255, 0.05),
+                inset 0 1px 1px rgba(255, 255, 255, 0.2),
+                0 12px 40px rgba(0, 0, 0, 0.75),
+                0 24px 64px rgba(0, 0, 0, 0.5);
+            transition:
+                width 0.45s var(--spring-easing),
+                height 0.45s var(--spring-easing),
+                border-radius 0.45s var(--spring-easing),
+                box-shadow 0.45s ease;
+            overflow: hidden;
+            cursor: pointer;
+            backdrop-filter: blur(40px);
+            -webkit-backdrop-filter: blur(40px);
+            z-index: 9999;
+        }
+
+        /* Ambient Fluid Glow Behind Island */
+        #dock-capsule::after {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: inherit;
+            background: var(--glow-color, radial-gradient(circle at 50% 0%, rgba(139, 92, 246, 0.25), transparent 70%));
+            filter: blur(20px);
+            opacity: 0.4;
+            z-index: -1;
+            pointer-events: none;
+            transition: all 0.6s ease;
+        }
+        #dock-capsule.glow-pulse::after {
+            animation: islandPulse 2.5s ease-in-out infinite;
+        }
+        @keyframes islandPulse {
+            0%, 100% { opacity: 0.3; transform: scale(0.99); }
+            50% { opacity: 0.7; transform: scale(1.02); }
+        }
+
+        /* =========================================================
+           STATES (COMPACT, MINI, FULL, MINIMIZED)
+           ========================================================= */
+        /* 1. COMPACT (Always visible on top edge) */
+        #dock-capsule.compact {
+            width: 360px;
+            height: 48px;
+            border-radius: 0 0 24px 24px;
+        }
+
+        /* 2. MINI EXPANDED (Hover / Notifications) */
+        #dock-capsule.mini {
+            width: 520px;
+            height: 56px;
+            border-radius: 0 0 28px 28px;
+            box-shadow:
+                0 0 0 1px rgba(255, 255, 255, 0.1),
+                inset 0 1px 1px rgba(255, 255, 255, 0.3),
+                0 16px 48px rgba(0, 0, 0, 0.85);
+        }
+
+        /* 3. FULL EXPANDED (Full cockpit) */
+        #dock-capsule.full {
+            width: 720px;
+            height: 540px;
+            border-radius: 0 0 32px 32px;
+            cursor: default;
+            box-shadow:
+                0 0 0 1px rgba(255, 255, 255, 0.15),
+                inset 0 1px 1px rgba(255, 255, 255, 0.35),
+                0 24px 80px rgba(0, 0, 0, 0.95),
+                0 48px 120px rgba(0, 0, 0, 0.7);
+        }
+
+        /* 4. MINIMIZED */
+        #dock-capsule.minimized {
+            width: 52px;
+            height: 14px;
+            border-radius: 0 0 8px 8px;
+            opacity: 0.65;
+        }
+        #dock-capsule.minimized:hover { opacity: 1; height: 20px; }
+
+        /* =========================================================
+           COMPACT & MINI HEADER VIEW
+           ========================================================= */
+        .island-bar {
+            display: flex;
+            align-items: center;
+            height: 48px;
+            padding: 0 16px;
+            gap: 12px;
+            transition: height 0.4s var(--spring-easing);
+        }
+        #dock-capsule.mini .island-bar {
+            height: 56px;
+            padding: 0 20px;
+        }
+        #dock-capsule.full .island-bar {
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            height: 60px;
+            padding: 0 24px;
+            cursor: grab;
+        }
+        #dock-capsule.full .island-bar:active { cursor: grabbing; }
+
+        /* Mascot Avatar */
+        .mascot-wrap {
+            position: relative;
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #1f1b2e, #0e0d17);
+            border: 1px solid rgba(139, 92, 246, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 14px rgba(139, 92, 246, 0.4);
+            flex-shrink: 0;
+            transition: transform 0.3s ease;
+        }
+        #dock-capsule.mini .mascot-wrap,
+        #dock-capsule.full .mascot-wrap {
+            width: 36px;
+            height: 36px;
+        }
+        .mascot-wrap img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        /* Brand & Status Label */
+        .island-title-group {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+        .island-title {
+            font-size: 14px;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .island-badge {
+            font-size: 9.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            padding: 2px 7px;
+            border-radius: 6px;
+            background: rgba(139, 92, 246, 0.2);
+            color: #c4b5fd;
+            border: 1px solid rgba(139, 92, 246, 0.3);
+        }
+        .island-subtitle {
+            font-size: 11.5px;
+            font-weight: 500;
+            color: var(--text-secondary);
+            margin-top: 1px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 140px;
+        }
+        #dock-capsule.mini .island-subtitle { max-width: 220px; }
+
+        /* Status Dot Indicator */
+        .island-status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-left: auto;
+        }
+        .pulse-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--accent-green);
+            box-shadow: 0 0 10px rgba(16, 185, 129, 0.7);
+            transition: all 0.3s ease;
+        }
+        .pulse-dot.listening {
+            background: var(--accent-cyan);
+            box-shadow: 0 0 12px rgba(6, 182, 212, 0.9);
+            animation: pulseFast 1.2s infinite;
+        }
+        .pulse-dot.thinking {
+            background: var(--accent-purple);
+            box-shadow: 0 0 12px rgba(139, 92, 246, 0.9);
+            animation: pulseFast 1.2s infinite;
+        }
+        .pulse-dot.speaking {
+            background: #3b82f6;
+            box-shadow: 0 0 12px rgba(59, 130, 246, 0.9);
+        }
+        .pulse-dot.error {
+            background: var(--accent-red);
+            box-shadow: 0 0 12px rgba(239, 68, 68, 0.9);
+        }
+        @keyframes pulseFast {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.3); opacity: 0.6; }
+        }
+
+        /* Audio Waveform (AirPods style) */
+        #waveform-box {
+            display: none;
+            align-items: center;
+            gap: 3px;
+            height: 20px;
+            padding: 0 4px;
+        }
+        #waveform-box.active { display: flex; }
+        .w-bar {
+            width: 3px;
+            border-radius: 3px;
+            background: linear-gradient(180deg, #a78bfa, #06b6d4);
+            height: 4px;
+            transition: height 0.08s ease;
+        }
+
+        /* Mini Stats (Shown in Mini Expanded) */
+        .mini-stats-row {
+            display: none;
+            align-items: center;
+            gap: 12px;
+            font-size: 11.5px;
+            font-family: var(--font-mono);
+            color: var(--text-secondary);
+            margin-left: 10px;
+        }
+        #dock-capsule.mini .mini-stats-row { display: flex; }
+        .mini-stat-badge {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            background: rgba(255, 255, 255, 0.06);
+            padding: 4px 10px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .mini-stat-badge .val { color: #ffffff; font-weight: 600; }
+
+        /* Window Controls in Full Mode */
+        .window-controls {
+            display: none;
+            align-items: center;
+            gap: 8px;
+        }
+        #dock-capsule.full .window-controls { display: flex; }
+        .win-btn {
+            width: 32px;
+            height: 32px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text-secondary);
+            font-size: 14px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+        }
+        .win-btn:hover {
+            background: rgba(255, 255, 255, 0.14);
+            color: #ffffff;
+            transform: scale(1.05);
+        }
+
+        /* =========================================================
+           FULL COCKPIT BODY & TABS
+           ========================================================= */
+        #cockpit-body {
+            display: none;
+            flex-direction: column;
+            height: calc(100% - 60px);
+            padding: 0 24px 20px 24px;
+        }
+        #dock-capsule.full #cockpit-body { display: flex; }
+
+        /* Tab Navigation Bar */
+        .nav-tabs {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 12px 0 14px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .nav-tab-btn {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding: 8px 18px;
+            border-radius: 12px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: var(--text-secondary);
+            font-family: var(--font-ui);
+            font-size: 13.5px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            position: relative;
+        }
+        .nav-tab-btn:hover {
+            color: #ffffff;
+            background: rgba(255, 255, 255, 0.05);
+        }
+        .nav-tab-btn.active {
+            color: #ffffff;
+            background: rgba(139, 92, 246, 0.18);
+            border-color: rgba(139, 92, 246, 0.4);
+            box-shadow: 0 0 20px rgba(139, 92, 246, 0.2);
+        }
+        .nav-tab-badge {
+            font-size: 10px;
+            padding: 1px 7px;
+            border-radius: 10px;
+            background: var(--accent-red);
+            color: #fff;
+            display: none;
+        }
+        .nav-tab-badge.active { display: inline-block; }
+
+        /* Cockpit Subpanels */
+        .panel-container {
+            flex: 1;
+            overflow-y: auto;
+            margin-top: 14px;
+            display: none;
+            flex-direction: column;
+        }
+        .panel-container.active { display: flex; }
+        .panel-container::-webkit-scrollbar { width: 5px; }
+        .panel-container::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.12);
+            border-radius: 4px;
+        }
+
+        /* 1. CHAT PANEL */
+        #chat-stream {
+            flex: 1;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            padding-right: 6px;
+        }
+        .bubble {
+            max-width: 82%;
+            padding: 12px 18px;
+            border-radius: 18px;
+            font-size: 14px;
+            line-height: 1.6;
+            animation: bubblePop 0.35s var(--spring-easing);
+        }
+        @keyframes bubblePop {
+            from { opacity: 0; transform: translateY(8px) scale(0.97); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .bubble.ai {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: #f3f4f6;
+            align-self: flex-start;
+            border-bottom-left-radius: 4px;
+        }
+        .bubble.user {
+            background: linear-gradient(135deg, #7c3aed, #6d28d9);
+            color: #ffffff;
+            align-self: flex-end;
+            border-bottom-right-radius: 4px;
+            box-shadow: 0 4px 16px rgba(124, 58, 237, 0.3);
+        }
+        .bubble .time {
+            font-size: 10px;
+            color: rgba(255, 255, 255, 0.4);
+            margin-top: 6px;
+            display: block;
+        }
+
+        /* Chat Input Box */
+        .chat-bar {
+            display: flex;
+            gap: 10px;
+            margin-top: 14px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            padding: 6px 8px 6px 18px;
+            align-items: center;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .chat-bar:focus-within {
+            border-color: rgba(139, 92, 246, 0.6);
+            box-shadow: 0 0 20px rgba(139, 92, 246, 0.2);
+        }
+        .chat-bar input {
+            flex: 1;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: #ffffff;
+            font-family: var(--font-ui);
+            font-size: 14px;
+        }
+        .chat-bar input::placeholder { color: var(--text-muted); }
+        .chat-send-icon {
+            width: 38px;
+            height: 38px;
+            border-radius: 12px;
+            border: none;
+            background: #8b5cf6;
+            color: #fff;
+            font-size: 16px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+        }
+        .chat-send-icon:hover {
+            background: #7c3aed;
+            transform: scale(1.05);
+        }
+
+        /* 2. CODE CHANGES DIFF PANEL */
+        .diff-card {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            margin-bottom: 12px;
+            overflow: hidden;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+        }
+        .diff-header {
+            display: flex;
+            align-items: center;
+            padding: 12px 18px;
+            background: rgba(255, 255, 255, 0.04);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            gap: 10px;
+        }
+        .diff-file-path {
+            font-family: var(--font-mono);
+            font-size: 13px;
+            font-weight: 600;
+            color: #e5e7eb;
+            flex: 1;
+        }
+        .diff-actions-group {
+            display: flex;
+            gap: 8px;
+        }
+        .diff-btn {
+            padding: 6px 16px;
+            border-radius: 8px;
+            border: none;
+            font-family: var(--font-ui);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .diff-btn.accept {
+            background: rgba(16, 185, 129, 0.2);
+            color: #34d399;
+            border: 1px solid rgba(16, 185, 129, 0.4);
+        }
+        .diff-btn.accept:hover {
+            background: rgba(16, 185, 129, 0.35);
+            transform: scale(1.03);
+        }
+        .diff-btn.reject {
+            background: rgba(239, 68, 68, 0.2);
+            color: #f87171;
+            border: 1px solid rgba(239, 68, 68, 0.4);
+        }
+        .diff-btn.reject:hover {
+            background: rgba(239, 68, 68, 0.35);
+            transform: scale(1.03);
+        }
+
+        .diff-lines-wrap {
+            padding: 12px 0;
+            font-family: var(--font-mono);
+            font-size: 12.5px;
+            line-height: 1.7;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .diff-row {
+            padding: 2px 20px;
+            white-space: pre-wrap;
+            display: flex;
+            gap: 12px;
+        }
+        .diff-row.add {
+            background: rgba(16, 185, 129, 0.1);
+            color: #6ee7b7;
+        }
+        .diff-row.del {
+            background: rgba(239, 68, 68, 0.1);
+            color: #fca5a5;
+        }
+
+        /* 3. NOTIFICATIONS PANEL */
+        .notif-card {
+            display: flex;
+            gap: 14px;
+            padding: 14px 20px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            margin-bottom: 10px;
+            align-items: center;
+        }
+        .notif-icon-box {
+            width: 38px;
+            height: 38px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 19px;
+            flex-shrink: 0;
+        }
+        .notif-icon-box.success { background: rgba(16, 185, 129, 0.2); }
+        .notif-icon-box.info { background: rgba(6, 182, 212, 0.2); }
+        .notif-icon-box.warning { background: rgba(245, 158, 11, 0.2); }
+        .notif-icon-box.error { background: rgba(239, 68, 68, 0.2); }
+
+        .notif-content h4 { font-size: 14px; font-weight: 600; color: #fff; }
+        .notif-content p { font-size: 12.5px; color: var(--text-secondary); margin-top: 3px; }
+
+        /* FOOTER COCKPIT CONTROLS */
+        .cockpit-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-top: 14px;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+            margin-top: auto;
+        }
+        .dev-stats-strip {
+            display: flex;
+            gap: 16px;
+            font-family: var(--font-mono);
+            font-size: 12px;
+            color: var(--text-muted);
+        }
+        .dev-stats-strip span { color: #d1d5db; font-weight: 500; }
+        .mode-toggle-pill {
+            padding: 7px 16px;
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            background: rgba(255, 255, 255, 0.05);
+            color: #d1d5db;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .mode-toggle-pill:hover {
+            background: rgba(255, 255, 255, 0.15);
+            color: #fff;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ==================== APPLE DYNAMIC ISLAND DOCK ==================== -->
+    <div id="dock-capsule" class="compact">
+        <!-- TOP CAPSULE / STATUS BAR -->
+        <div class="island-bar" id="island-drag-handle">
+            <div class="mascot-wrap">
+                <img src="assets/mascot.svg" alt="Shweeta">
+            </div>
+
+            <div class="island-title-group">
+                <div class="island-title">
+                    Shweeta <span class="island-badge">AI Assistant</span>
+                </div>
+                <div class="island-subtitle" id="island-subtitle">Online &bull; Ready</div>
+            </div>
+
+            <!-- Waveform Equalizer (TTS Speaking) -->
+            <div id="waveform-box">
+                <div class="w-bar"></div><div class="w-bar"></div><div class="w-bar"></div>
+                <div class="w-bar"></div><div class="w-bar"></div><div class="w-bar"></div>
+            </div>
+
+            <!-- Mini stats when hovering -->
+            <div class="mini-stats-row">
+                <div class="mini-stat-badge">CPU <span class="val" id="mini-cpu">--%</span></div>
+                <div class="mini-stat-badge">RAM <span class="val" id="mini-ram">--%</span></div>
+                <div class="mini-stat-badge">&fnof; <span class="val" id="mini-git">main</span></div>
+            </div>
+
+            <!-- Glowing Activity Status Dot -->
+            <div class="island-status">
+                <div class="pulse-dot" id="pulse-dot"></div>
+            </div>
+
+            <!-- Window Controls (in full mode) -->
+            <div class="window-controls">
+                <button class="win-btn" id="btn-minimize-dock" title="Minimize">&minus;</button>
+                <button class="win-btn" id="btn-close-dock" title="Collapse Island">&times;</button>
+            </div>
+        </div>
+
+        <!-- FULL EXPANDED DEVELOPER COCKPIT -->
+        <div id="cockpit-body">
+            <!-- Navigation Tabs -->
+            <div class="nav-tabs">
+                <button class="nav-tab-btn active" data-tab="chat">💬 Agent Chat</button>
+                <button class="nav-tab-btn" data-tab="diffs">
+                    📝 Code Diffs <span class="nav-tab-badge" id="diffs-badge">0</span>
+                </button>
+                <button class="nav-tab-btn" data-tab="notifs">🔔 Notifications</button>
+            </div>
+
+            <!-- PANEL 1: CHAT -->
+            <div class="panel-container active" id="tab-chat">
+                <div id="chat-stream">
+                    <div class="bubble ai">
+                        Namaste! Main Shweeta hoon. Aaj kya build kar rahe hain?
+                        <span class="time">Just now</span>
+                    </div>
+                </div>
+                <div class="chat-bar">
+                    <input type="text" id="dock-chat-input" placeholder="Type prompt for Shweeta or Antigravity...">
+                    <button class="chat-send-icon" id="dock-chat-send">&uarr;</button>
+                </div>
+            </div>
+
+            <!-- PANEL 2: CODE DIFFS -->
+            <div class="panel-container" id="tab-diffs">
+                <div id="diffs-stream">
+                    <!-- Sample / incoming diff cards -->
+                </div>
+            </div>
+
+            <!-- PANEL 3: NOTIFICATIONS -->
+            <div class="panel-container" id="tab-notifs">
+                <div id="notifs-stream">
+                    <!-- Notification items -->
+                </div>
+            </div>
+
+            <!-- FOOTER BAR -->
+            <div class="cockpit-footer">
+                <div class="dev-stats-strip">
+                    <div>CPU: <span id="footer-cpu">--%</span></div>
+                    <div>RAM: <span id="footer-ram">--%</span></div>
+                    <div>Branch: <span id="footer-git">main</span></div>
+                </div>
+                <button class="mode-toggle-pill" id="btn-switch-vrm">Switch to VRM Avatar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SCRIPT ENGINE -->
+    <script>
+        const capsule = document.getElementById('dock-capsule');
+        let dockState = 'compact'; // compact | mini | full | minimized
+        let hoverTimeout = null;
+        let leaveTimeout = null;
+
+        function setDockState(state) {
+            capsule.className = state;
+            dockState = state;
+            document.title = 'DOCK_STATE:' + state;
+        }
+
+        // Hover expand mini
+        capsule.addEventListener('mouseenter', () => {
+            if (dockState === 'compact') {
+                clearTimeout(leaveTimeout);
+                hoverTimeout = setTimeout(() => setDockState('mini'), 180);
+            } else if (dockState === 'minimized') {
+                setDockState('compact');
+            }
+        });
+
+        capsule.addEventListener('mouseleave', () => {
+            clearTimeout(hoverTimeout);
+            if (dockState === 'mini') {
+                leaveTimeout = setTimeout(() => setDockState('compact'), 350);
+            }
+        });
+
+        // Click expand full
+        capsule.addEventListener('click', (e) => {
+            if (e.target.closest('.win-btn') || e.target.closest('.diff-btn') || e.target.closest('.mode-toggle-pill') || e.target.closest('.chat-bar')) {
+                return;
+            }
+            if (dockState === 'compact' || dockState === 'mini') {
+                setDockState('full');
+            }
+        });
+
+        // Window controls
+        document.getElementById('btn-close-dock').addEventListener('click', (e) => {
+            e.stopPropagation();
+            setDockState('compact');
+        });
+        document.getElementById('btn-minimize-dock').addEventListener('click', (e) => {
+            e.stopPropagation();
+            setDockState('minimized');
+        });
+
+        // Tab Navigation
+        document.querySelectorAll('.nav-tab-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                document.querySelectorAll('.nav-tab-btn').forEach(b => b.classList.remove('active'));
+                document.querySelectorAll('.panel-container').forEach(p => p.classList.remove('active'));
+                btn.classList.add('active');
+                document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+            });
+        });
+
+        // Switch to VRM mode
+        document.getElementById('btn-switch-vrm').addEventListener('click', () => {
+            document.title = 'MODE:vrm';
+        });
+
+        // Chat Input & Send
+        const chatInput = document.getElementById('dock-chat-input');
+        const chatSend = document.getElementById('dock-chat-send');
+        const chatStream = document.getElementById('chat-stream');
+
+        function sendPrompt() {
+            const val = chatInput.value.trim();
+            if (!val) return;
+            addChatMessage(val, 'user');
+            chatInput.value = '';
+            document.title = 'CHAT:' + val;
+        }
+        chatSend.addEventListener('click', sendPrompt);
+        chatInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') sendPrompt();
+        });
+
+        function addChatMessage(text, type = 'ai') {
+            const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const bubble = document.createElement('div');
+            bubble.className = 'bubble ' + type;
+            bubble.innerHTML = `${escapeHtml(text)}<span class="time">${time}</span>`;
+            chatStream.appendChild(bubble);
+            chatStream.scrollTop = chatStream.scrollHeight;
+        }
+
+        function escapeHtml(t) {
+            const d = document.createElement('div');
+            d.textContent = t;
+            return d.innerHTML;
+        }
+
+        // Code Change Diffs
+        function addCodeChange(filename, additions, removals) {
+            const container = document.getElementById('diffs-stream');
+            const card = document.createElement('div');
+            card.className = 'diff-card';
+
+            let diffsHtml = '';
+            if (removals && removals.length) {
+                removals.forEach(r => {
+                    diffsHtml += `<div class="diff-row del"><span>-</span><span>${escapeHtml(r)}</span></div>`;
+                });
+            }
+            if (additions && additions.length) {
+                additions.forEach(a => {
+                    diffsHtml += `<div class="diff-row add"><span>+</span><span>${escapeHtml(a)}</span></div>`;
+                });
+            }
+
+            card.innerHTML = `
+                <div class="diff-header">
+                    <span style="font-size:16px;">📄</span>
+                    <span class="diff-file-path">${escapeHtml(filename)}</span>
+                    <div class="diff-actions-group">
+                        <button class="diff-btn accept" onclick="onAcceptDiff(this, '${escapeHtml(filename)}')">✓ Accept</button>
+                        <button class="diff-btn reject" onclick="onRejectDiff(this, '${escapeHtml(filename)}')">✕ Reject</button>
+                    </div>
+                </div>
+                <div class="diff-lines-wrap">${diffsHtml}</div>
+            `;
+            container.appendChild(card);
+            updateDiffsBadge();
+        }
+
+        function onAcceptDiff(btn, filename) {
+            const card = btn.closest('.diff-card');
+            card.style.opacity = '0.3';
+            card.style.pointerEvents = 'none';
+            setTimeout(() => { card.remove(); updateDiffsBadge(); }, 250);
+            document.title = 'CHANGE_ACCEPT:' + filename;
+        }
+
+        function onRejectDiff(btn, filename) {
+            const card = btn.closest('.diff-card');
+            card.style.opacity = '0.3';
+            card.style.pointerEvents = 'none';
+            setTimeout(() => { card.remove(); updateDiffsBadge(); }, 250);
+            document.title = 'CHANGE_REJECT:' + filename;
+        }
+
+        function updateDiffsBadge() {
+            const count = document.querySelectorAll('.diff-card').length;
+            const badge = document.getElementById('diffs-badge');
+            badge.textContent = count;
+            badge.classList.toggle('active', count > 0);
+        }
+
+        // Notifications
+        function addNotification(type, title, desc) {
+            const container = document.getElementById('notifs-stream');
+            const icons = { success: '✅', info: 'ℹ️', warning: '⚠️', error: '❌' };
+            const card = document.createElement('div');
+            card.className = 'notif-card';
+            card.innerHTML = `
+                <div class="notif-icon-box ${type}">${icons[type] || 'ℹ️'}</div>
+                <div class="notif-content">
+                    <h4>${escapeHtml(title)}</h4>
+                    <p>${escapeHtml(desc)}</p>
+                </div>
+            `;
+            container.insertBefore(card, container.firstChild);
+        }
+
+        // Audio Waveform
+        const wBars = document.querySelectorAll('.w-bar');
+        function setWaveform(volume) {
+            const box = document.getElementById('waveform-box');
+            if (volume > 0.02) {
+                box.classList.add('active');
+                wBars.forEach(b => {
+                    b.style.height = (4 + volume * 18 * (0.6 + Math.random() * 0.4)) + 'px';
+                });
+            } else {
+                box.classList.remove('active');
+            }
+        }
+
+        // Stats updates
+        function updateStats(cpu, ram, branch, errors) {
+            document.getElementById('mini-cpu').textContent = cpu + '%';
+            document.getElementById('mini-ram').textContent = ram;
+            document.getElementById('mini-git').textContent = branch;
+            document.getElementById('footer-cpu').textContent = cpu + '%';
+            document.getElementById('footer-ram').textContent = ram;
+            document.getElementById('footer-git').textContent = branch;
+        }
+
+        // Status setter
+        function setDockStatus(state) {
+            const dot = document.getElementById('pulse-dot');
+            const sub = document.getElementById('island-subtitle');
+            dot.className = 'pulse-dot';
+
+            switch(state) {
+                case 'idle':
+                    sub.textContent = 'Online • Ready';
+                    break;
+                case 'listening':
+                    sub.textContent = 'Listening...';
+                    dot.classList.add('listening');
+                    break;
+                case 'thinking':
+                    sub.textContent = 'Thinking...';
+                    dot.classList.add('thinking');
+                    break;
+                case 'speaking':
+                    sub.textContent = 'Speaking...';
+                    dot.classList.add('speaking');
+                    break;
+                case 'error':
+                    sub.textContent = 'Alert';
+                    dot.classList.add('error');
+                    break;
+            }
+        }
+
+        // Window exports
+        window.setDockState = setDockState;
+        window.setDockStatus = setDockStatus;
+        window.addChatMessage = addChatMessage;
+        window.addCodeChange = addCodeChange;
+        window.addNotification = addNotification;
+        window.setWaveform = setWaveform;
+        window.updateStats = updateStats;
+    </script>
+</body>
+</html>

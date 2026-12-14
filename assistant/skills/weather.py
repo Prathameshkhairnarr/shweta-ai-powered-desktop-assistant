@@ -4,6 +4,8 @@ Uses Open-Meteo free API (no API key required).
 """
 
 import logging
+import time
+import threading
 from typing import Dict
 
 import requests
@@ -11,6 +13,9 @@ import requests
 from config import DEFAULT_CITY
 
 logger = logging.getLogger(__name__)
+_weather_cache = {}
+_weather_cache_lock = threading.Lock()
+_WEATHER_CACHE_SECONDS = 60.0
 
 # WMO Weather interpretation codes mapped to Hindi descriptions
 WMO_CODES: Dict[int, str] = {
@@ -112,6 +117,12 @@ def get_weather(city: str = "") -> Dict[str, str]:
     """
     if not city:
         city = DEFAULT_CITY
+    city = city.strip()
+    cache_key = city.casefold()
+    with _weather_cache_lock:
+        cached = _weather_cache.get(cache_key)
+        if cached and time.monotonic() - cached[0] < _WEATHER_CACHE_SECONDS:
+            return dict(cached[1])
 
     try:
         coords = _get_coordinates(city)
@@ -147,15 +158,24 @@ def get_weather(city: str = "") -> Dict[str, str]:
 
         logger.info(f"Weather fetched for {city}: {temp} degree, {condition}")
 
-        return {
+        result = {
             "status": "success",
             "message": message,
             "temperature": f"{temp} degree",
+            "temp_value": temp,
+            "code": weather_code,
             "condition": condition,
             "humidity": f"{humidity}%",
             "wind_speed": f"{wind_speed} km/h",
             "city": city.title()
         }
+        with _weather_cache_lock:
+            now = time.monotonic()
+            for key in list(_weather_cache):
+                if now - _weather_cache[key][0] >= _WEATHER_CACHE_SECONDS:
+                    del _weather_cache[key]
+            _weather_cache[cache_key] = (now, dict(result))
+        return result
 
     except requests.ConnectionError:
         logger.error("No internet connection for weather.")

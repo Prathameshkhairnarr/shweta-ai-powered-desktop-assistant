@@ -10,6 +10,7 @@ Provider priority: Groq (fastest, free) → OpenAI/GitHub → Gemini.
 from __future__ import annotations
 
 import json
+import concurrent.futures
 import logging
 import os
 import re
@@ -56,6 +57,13 @@ class LLMClient:
         self._build_providers()
 
     def _build_providers(self) -> None:
+        from assistant.beta_client import credentials
+        beta = credentials()
+        if beta:
+            from openai import OpenAI
+            self._providers.append(("beta", OpenAI(base_url=beta[0] + "/v1",
+                api_key=beta[1], max_retries=0), "shweta-beta"))
+            return
         # Gemini first — most reliable, no strict TPM cap
         gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
         if gemini_key:
@@ -77,7 +85,7 @@ class LLMClient:
         if openai_key:
             try:
                 from openai import OpenAI
-                self._providers.append(("openai", OpenAI(api_key=openai_key), _OPENAI_MODEL))
+                self._providers.append(("openai", OpenAI(api_key=openai_key, max_retries=0), _OPENAI_MODEL))
                 logger.debug("[LLM] OpenAI ready")
             except Exception as e:
                 logger.warning("[LLM] OpenAI init failed: %s", e)
@@ -89,7 +97,7 @@ class LLMClient:
                 from openai import OpenAI
                 self._providers.append((
                     "github",
-                    OpenAI(base_url="https://models.inference.ai.azure.com", api_key=github_key),
+                    OpenAI(base_url="https://models.inference.ai.azure.com", api_key=github_key, max_retries=0),
                     _GITHUB_MODEL,
                 ))
                 logger.debug("[LLM] GitHub Models ready")
@@ -122,44 +130,36 @@ class LLMClient:
             full_messages.append({"role": "system", "content": system})
         full_messages.extend(messages)
 
+        deadline = time.monotonic() + 15.0
         for provider_name, client, model in self._providers:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             start = time.time()
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             try:
-                result = self._call_provider(
+                future = pool.submit(self._call_provider,
                     provider_name, client, model,
                     full_messages, tools, temperature, max_tokens,
                 )
+                result = future.result(timeout=remaining)
                 if result:
                     result.latency_ms = int((time.time() - start) * 1000)
                     result.provider = provider_name
                     logger.debug("[LLM] %s responded in %dms", provider_name, result.latency_ms)
                     return result
+            except concurrent.futures.TimeoutError:
+                logger.warning("[LLM] Response deadline reached")
+                break
             except Exception as exc:
                 exc_str = str(exc)
                 # 503 = server overloaded — skip immediately, no retry
                 if "503" in exc_str:
                     logger.warning("[LLM] %s overloaded (503), skipping", provider_name)
                     continue
-                # On 429 rate-limit: parse retry-after and wait if <= 15s
-                if "429" in exc_str and "try again in" in exc_str.lower():
-                    import re as _re
-                    m = _re.search(r"try again in ([\d.]+)", exc_str, _re.IGNORECASE)
-                    wait = float(m.group(1)) if m else 3.0
-                    if wait <= 15.0:
-                        logger.info("[LLM] %s rate-limited, waiting %.1fs...", provider_name, wait)
-                        time.sleep(wait + 0.5)
-                        try:
-                            result = self._call_provider(
-                                provider_name, client, model,
-                                full_messages, tools, temperature, max_tokens,
-                            )
-                            if result:
-                                result.latency_ms = int((time.time() - start) * 1000)
-                                result.provider = provider_name
-                                return result
-                        except Exception as exc2:
-                            logger.warning("[LLM] %s retry failed: %s", provider_name, exc2)
                 logger.warning("[LLM] %s failed: %s", provider_name, exc_str[:120])
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
 
         return LLMResponse(content="Abhi AI unavailable hai, thodi der mein try karo.")
 
@@ -178,6 +178,7 @@ class LLMClient:
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
+            "timeout": 10.0,
         }
 
         # Groq supports tools but not response_format with tools together
@@ -215,7 +216,8 @@ class LLMClient:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(
+                api_key=api_key, http_options=types.HttpOptions(timeout=10000))
             # Convert messages to Gemini format
             gemini_msgs = []
             for m in messages:

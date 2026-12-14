@@ -75,6 +75,7 @@ class ShwetaTelegramBot:
         self.ai_brain = ai_brain_fn
         self.bolna = bolna_fn
         self.pending_files: Dict[int, Dict] = {}
+        self.pending_actions: Dict[int, Dict] = {}
         self.app = None
         self._start_time = time.time()
         self._command_count = 0
@@ -85,7 +86,8 @@ class ShwetaTelegramBot:
 
     def is_authorized(self, update: Update) -> bool:
         """Check if user is whitelisted."""
-        return update.effective_user.id == self.allowed_id
+        return bool(self.allowed_id and update.effective_user and
+                    update.effective_user.id == self.allowed_id)
 
     def is_safe_file(self, filepath: str) -> Tuple[bool, str]:
         """
@@ -176,24 +178,7 @@ class ShwetaTelegramBot:
     async def start_handler(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle /start command."""
         if not self.is_authorized(update):
-            user_id = update.effective_user.id
-            
-            # Auto-authorize the user and update .env
-            env_path = os.path.join(PROJECT_ROOT, ".env")
-            try:
-                if os.path.exists(env_path):
-                    with open(env_path, 'r') as f:
-                        lines = f.readlines()
-                    with open(env_path, 'w') as f:
-                        for line in lines:
-                            if line.startswith("TELEGRAM_ALLOWED_USER_ID="):
-                                f.write(f"TELEGRAM_ALLOWED_USER_ID={user_id}\n")
-                            else:
-                                f.write(line)
-                self.allowed_id = user_id
-                await update.message.reply_text(f"✅ Telegram id auto-configured in .env! (ID: {user_id})\nAap authorized ho gaye hain.")
-            except Exception as e:
-                await update.message.reply_text(f"❌ Auto-authorize failed: {e}. Please manually set TELEGRAM_ALLOWED_USER_ID={user_id} in .env")
+            await update.message.reply_text("⛔ Unauthorized. Telegram ID local .env mein configure karo.")
             return
 
         keyboard = ReplyKeyboardMarkup(
@@ -244,24 +229,7 @@ class ShwetaTelegramBot:
     async def message_handler(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle text messages."""
         if not self.is_authorized(update):
-            user_id = update.effective_user.id
-            
-            # Auto-authorize the user and update .env
-            env_path = os.path.join(PROJECT_ROOT, ".env")
-            try:
-                if os.path.exists(env_path):
-                    with open(env_path, 'r') as f:
-                        lines = f.readlines()
-                    with open(env_path, 'w') as f:
-                        for line in lines:
-                            if line.startswith("TELEGRAM_ALLOWED_USER_ID="):
-                                f.write(f"TELEGRAM_ALLOWED_USER_ID={user_id}\n")
-                            else:
-                                f.write(line)
-                self.allowed_id = user_id
-                await update.message.reply_text(f"✅ Telegram id auto-configured in .env! (ID: {user_id})\nAap authorized ho gaye hain.")
-            except Exception as e:
-                await update.message.reply_text(f"❌ Auto-authorize failed: {e}. Please manually set TELEGRAM_ALLOWED_USER_ID={user_id} in .env")
+            await update.message.reply_text("⛔ Unauthorized.")
             return
 
         self._command_count += 1
@@ -324,11 +292,35 @@ class ShwetaTelegramBot:
 
             # Execute action
             if action and action != "none":
+                from assistant.secure_file_io import remote_paths_allowed, REMOTE_FILE_WRITES
+                if not remote_paths_allowed(action, params, SAFE_FOLDERS):
+                    await update.message.reply_text("⛔ Remote file access sirf Desktop/Documents/Downloads jaise allowed folders mein hai.")
+                    return
                 # Block dangerous actions from Telegram
+                from agent.tools.desktop import _ACTION_META
+                from agent.types import RiskLevel
+                high_risk_actions = {name for name, _, risk, _, _ in _ACTION_META
+                                     if risk == RiskLevel.HIGH}
+                high_risk_actions.update(REMOTE_FILE_WRITES)
                 if action in BLOCKED_TELEGRAM_ACTIONS:
                     await update.message.reply_text(
                         f"⛔ '{action}' Telegram se allowed nahi hai. Desktop pe voice se karo."
                     )
+                    return
+                if action in high_risk_actions:
+                    import secrets
+                    request_id = secrets.token_hex(8)
+                    self.pending_actions[update.effective_user.id] = {
+                        "action": action, "params": params, "timestamp": time.time(),
+                        "request_id": request_id}
+                    buttons = InlineKeyboardMarkup([[
+                        InlineKeyboardButton("✅ Confirm", callback_data=f"confirm_action_{request_id}"),
+                        InlineKeyboardButton("❌ Cancel", callback_data=f"cancel_action_{request_id}")]])
+                    import json
+                    details = json.dumps(params, ensure_ascii=False, default=str)[:350]
+                    await update.message.reply_text(
+                        f"⚠️ '{action}' karna hai?\nDetails: {details}\nConfirm karne par hi chalega.",
+                        reply_markup=buttons)
                     return
 
                 result = self.desktop_action(action, params)
@@ -462,7 +454,8 @@ class ShwetaTelegramBot:
             await query.message.reply_text("📤 File bhej rahi hoon...")
             p = Path(filepath)
 
-            with open(filepath, "rb") as f:
+            from assistant.secure_file_io import open_checked
+            with open_checked(filepath, self.is_safe_file, MAX_FILE_SIZE) as f:
                 await query.message.reply_document(
                     document=f,
                     filename=p.name,
@@ -484,8 +477,39 @@ class ShwetaTelegramBot:
         """Handle cancel button."""
         query = update.callback_query
         await query.answer()
+        if not self.is_authorized(update):
+            return
         self.pending_files.pop(update.effective_user.id, None)
         await query.message.reply_text("❌ Cancel kar diya. Koi aur kaam?")
+
+    async def confirm_action_handler(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        await query.answer()
+        if not self.is_authorized(update):
+            return
+        pending = self.pending_actions.get(update.effective_user.id)
+        request_id = query.data.removeprefix("confirm_action_")
+        if (not pending or pending["request_id"] != request_id or
+                time.time() - pending["timestamp"] > 60):
+            await query.message.reply_text("❌ Request expire ho gayi.")
+            return
+        self.pending_actions.pop(update.effective_user.id, None)
+        from assistant.secure_file_io import remote_paths_allowed
+        if not remote_paths_allowed(pending["action"], pending["params"], SAFE_FOLDERS):
+            await query.message.reply_text("⛔ File path ab allowed scope mein nahi hai.")
+            return
+        result = self.desktop_action(pending["action"], pending["params"])
+        await query.message.reply_text(result.get("message", "✅ Done!"))
+
+    async def cancel_action_handler(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        await query.answer()
+        if not self.is_authorized(update):
+            return
+        pending = self.pending_actions.get(update.effective_user.id)
+        if pending and pending["request_id"] == query.data.removeprefix("cancel_action_"):
+            self.pending_actions.pop(update.effective_user.id, None)
+        await query.message.reply_text("❌ Cancel kar diya.")
 
     async def file_select_handler(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle file selection from list."""
@@ -650,10 +674,10 @@ class ShwetaTelegramBot:
         while True:
             time.sleep(30)
             now = time.time()
-            expired = [uid for uid, data in self.pending_files.items()
+            expired = [uid for uid, data in list(self.pending_files.items())
                        if now - data.get("timestamp", 0) > 60]
             for uid in expired:
-                del self.pending_files[uid]
+                self.pending_files.pop(uid, None)
 
     # --- FILE UPLOAD (Phone → PC) ---
 
@@ -678,8 +702,28 @@ class ShwetaTelegramBot:
                 await update.message.reply_text("❓ File type samajh nahi aayi.")
                 return
 
-            save_path = Path.home() / "Desktop" / filename
-            await file.download_to_drive(str(save_path))
+            if (not filename or filename in (".", "..") or
+                    "/" in filename or "\\" in filename or ":" in filename or
+                    Path(filename).is_reserved() or filename != filename.rstrip(". ") or
+                    any(ord(ch) < 32 for ch in filename)):
+                await update.message.reply_text("⛔ Unsafe filename.")
+                return
+            desktop = (Path.home() / "Desktop").resolve()
+            save_path = (desktop / filename).resolve()
+            if save_path.parent != desktop or save_path.exists():
+                await update.message.reply_text("⛔ File path unsafe hai ya file already exist karti hai.")
+                return
+            if file.file_size is None or file.file_size > MAX_FILE_SIZE:
+                await update.message.reply_text("⛔ File size verify nahi hui ya file 50MB se badi hai.")
+                return
+            # Exclusive creation prevents a concurrent overwrite or symlink swap.
+            with open(save_path, "xb") as destination:
+                from assistant.secure_file_io import opened_path
+                if opened_path(destination).parent != desktop:
+                    raise PermissionError("Upload destination changed")
+                await file.download_to_memory(out=destination)
+                if destination.tell() > MAX_FILE_SIZE:
+                    raise ValueError("File exceeded upload size limit")
             size_kb = save_path.stat().st_size / 1024
 
             await update.message.reply_text(
@@ -792,12 +836,21 @@ class ShwetaTelegramBot:
         self.app.add_handler(CommandHandler("copy", self.clip_set_handler))
         self.app.add_handler(CallbackQueryHandler(self.confirm_send_handler, pattern="^confirm_send$"))
         self.app.add_handler(CallbackQueryHandler(self.cancel_send_handler, pattern="^cancel_send$"))
+        self.app.add_handler(CallbackQueryHandler(self.confirm_action_handler, pattern=r"^confirm_action_[0-9a-f]{16}$"))
+        self.app.add_handler(CallbackQueryHandler(self.cancel_action_handler, pattern=r"^cancel_action_[0-9a-f]{16}$"))
         self.app.add_handler(CallbackQueryHandler(self.file_select_handler, pattern="^select_file_"))
         self.app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO, self.file_upload_handler))
         self.app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.message_handler))
 
         logger.info("Telegram bot polling started...")
-        self.app.run_polling(allowed_updates=Update.ALL_TYPES)
+        try:
+            self.app.run_polling(allowed_updates=Update.ALL_TYPES)
+        except Exception as exc:
+            from telegram.error import InvalidToken
+            if isinstance(exc, InvalidToken):
+                logger.error("Telegram bot token rejected; update TELEGRAM_BOT_TOKEN locally.")
+                return
+            raise
 
     def start_in_thread(self) -> Optional[threading.Thread]:
         """Start bot in background thread."""

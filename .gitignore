@@ -2,15 +2,8 @@
 # Shweta AI Assistant — Git Ignore Rules
 # ==========================================
 
-# ── STRICT EXCLUSION: Shweta Dock (Separate Project) ──
-shweta-dock/
-Start Dock.bat
-Start Shweta Dock (Nixi Style).bat
-preview_dock.py
+# Dock source/assets are part of the shared Shweta repository.
 dock_crash.log
-assistant/ui/dock/
-assistant/ui/dock_window.py
-assistant/ui/mode_manager.py
 MindBridge_Documentation.txt
 
 # ── Secrets, Credentials & Local Configs (NEVER COMMIT) ──
@@ -20,18 +13,24 @@ MindBridge_Documentation.txt
 .gmail_token.json
 credentials.json
 activation_bundle.json
+license_private.key
+premium.json
 contacts.json
 notes.json
 user_memory.json
 usage_patterns.json
 .spotify_cache
+.cache
+.claude/
+cache/
 
 # ── Audio Cache & Temporary Media ──
 cache/tts_cache/
 cache/learned_songs.json
 *.mp3
 *.wav
-!assistant/skills/wakeword_models/**/*.wav
+assistant/skills/wakeword_models/training_samples/
+!beta_assets/voice_cache/*.mp3
 
 # ── Python, Virtual Environments & Builds ──
 __pycache__/
@@ -47,6 +46,7 @@ build/
 dist/
 *.egg-info/
 *.spec
+!shweta_beta.spec
 installer_output/
 build_cache/
 
@@ -67,3 +67,18 @@ scratch_*.json
 _ayushi_test.py
 check_voices.py
 gitignore.txt
+
+# Local UI mode preference (runtime state)
+ui_mode.json
+
+# Local Spotify play-button calibration
+spotify_calib.json
+
+# Isolated beta tooling, artifacts and local rollback snapshots
+.beta-tools/
+.beta-python/
+.rollback/
+build_beta/
+dist_beta/
+release_beta/
+beta-data/

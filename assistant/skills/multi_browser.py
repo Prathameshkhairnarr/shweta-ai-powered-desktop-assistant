@@ -472,6 +472,12 @@ Rules:
 
     def _call_ai(self, prompt: str) -> Optional[str]:
         """Quick AI call for planning."""
+        from assistant.beta_client import credentials, complete
+        if credentials():
+            try:
+                return complete(prompt)
+            except Exception:
+                return None
         import requests
 
         # Try Groq (fastest)

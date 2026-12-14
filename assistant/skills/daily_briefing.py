@@ -180,6 +180,13 @@ def _fetch_fact_from_ai() -> Optional[str]:
     """Try to get fun fact from Groq/Gemini."""
     prompt = "Give me ONE interesting fun fact in exactly one Hinglish sentence. Start with 'Aur haan â€”'. Make it genuinely surprising and unique. No markdown. Just the single sentence."
 
+    from assistant.beta_client import credentials, complete
+    if credentials():
+        try:
+            return complete(prompt)
+        except Exception:
+            return None
+
     # Try Groq
     if GROQ_API_KEY:
         try:
